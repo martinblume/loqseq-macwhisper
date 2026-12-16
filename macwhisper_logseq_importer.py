@@ -118,15 +118,24 @@ def parse_bullet_tree(markdown: str) -> list[Bullet]:
     return roots
 
 
-def neutralize_logseq_syntax(text: str) -> str:
-    """Keep the words while preventing transcript text from becoming Logseq syntax."""
+def neutralize_logseq_syntax(text: str, *, preserve_page_links: bool = False) -> str:
+    """Neutralize Logseq markup, optionally retaining valid page references."""
     text = unicodedata.normalize("NFC", text)
+    page_links: list[str] = []
+    if preserve_page_links:
+        def stash_page_link(match: re.Match[str]) -> str:
+            page_links.append(match.group(0))
+            return f"\ue000{len(page_links) - 1}\ue001"
+
+        text = re.sub(r"\[\[[^\[\]\r\n]+\]\]", stash_page_link, text)
     text = text.replace("[[", "[［").replace("]]", "］]")
     text = text.replace("((", "(（").replace("))", "）)")
     text = text.replace("{{", "{ {").replace("}}", "} }")
     text = text.replace("::", "∷")
     text = text.replace("#", "＃")
     text = text.replace("<!--", "‹!--").replace("-->", "--›")
+    for index, page_link in enumerate(page_links):
+        text = text.replace(f"\ue000{index}\ue001", page_link)
     return text
 
 
@@ -143,7 +152,7 @@ def render_summary(markdown: str) -> str:
     output = ["- Summary"]
 
     def emit(node: Bullet, depth: int) -> None:
-        label = neutralize_logseq_syntax(clean_label(node.text))
+        label = neutralize_logseq_syntax(clean_label(node.text), preserve_page_links=True)
         if label:
             output.append("\t" * depth + "- " + label)
         for child in node.children:
@@ -366,13 +375,70 @@ def create_page_without_overwrite(path: Path, content: str) -> None:
 def ensure_journal_link(journal_path: Path, link_line: str) -> None:
     journal_path.parent.mkdir(parents=True, exist_ok=True)
     existing = journal_path.read_text(encoding="utf-8") if journal_path.exists() else ""
-    if link_line in existing.splitlines():
-        return
-    prefix = "" if not existing or existing.endswith(("\n", "\r")) else "\n"
-    with journal_path.open("a", encoding="utf-8", newline="") as handle:
-        handle.write(prefix + link_line + "\n")
-        handle.flush()
-        os.fsync(handle.fileno())
+    lines = existing.splitlines(keepends=True)
+    newline = "\r\n" if "\r\n" in existing else "\n"
+
+    def heading(line: str) -> tuple[int, str] | None:
+        match = re.match(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$", line.rstrip("\r\n"))
+        if not match:
+            return None
+        return len(match.group(1)), match.group(2).strip().casefold()
+
+    def section_bounds(current: list[str]) -> tuple[int, int, int] | None:
+        start = None
+        level = 0
+        for index, line in enumerate(current):
+            current_heading = heading(line)
+            if current_heading and current_heading[1] == "meetings":
+                start, level = index, current_heading[0]
+                break
+        if start is None:
+            return None
+        end = len(current)
+        for index in range(start + 1, len(current)):
+            current_heading = heading(current[index])
+            if current_heading and current_heading[0] <= level:
+                end = index
+                break
+        return start, end, level
+
+    bounds = section_bounds(lines)
+    start, end = (bounds[0], bounds[1]) if bounds else (-1, -1)
+    kept_in_section = False
+    cleaned: list[str] = []
+    for index, line in enumerate(lines):
+        if line.strip() == link_line:
+            inside = start < index < end
+            if inside and not kept_in_section:
+                cleaned.append(line)
+                kept_in_section = True
+            continue
+        cleaned.append(line)
+    lines = cleaned
+
+    bounds = section_bounds(lines)
+    if bounds is None:
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            lines[-1] += newline
+        if lines and lines[-1].strip():
+            lines.append(newline)
+        lines.extend(["### Meetings" + newline, link_line + newline])
+    elif not kept_in_section:
+        _, end, _ = bounds
+        if end > 0 and not lines[end - 1].endswith(("\n", "\r")):
+            lines[end - 1] += newline
+        lines.insert(end, link_line + newline)
+
+    updated = "".join(lines)
+    if updated != existing:
+        with journal_path.open("w", encoding="utf-8", newline="") as handle:
+            handle.write(updated)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+
+def journal_relative_path(meeting_date: date) -> str:
+    return f"journals/{meeting_date:%Y_%m_%d}.md"
 
 
 def is_within(path: Path, parent: Path) -> bool:
@@ -395,7 +461,6 @@ def commit_pair(pair: ImportPair, state: dict, state_path: Path, graph_dir: Path
         content = render_page(pair)
         file_name = page_filename(graph_dir, pair.summary.meeting_datetime.date(), pair.summary.title)
         page_name = Path(file_name).stem
-        journal_today = date.today()
         record = {
             "status": "planned",
             "title": pair.summary.title,
@@ -403,7 +468,7 @@ def commit_pair(pair: ImportPair, state: dict, state_path: Path, graph_dir: Path
             "page_name": page_name,
             "page_hash": hashlib.sha256(content.encode("utf-8")).hexdigest(),
             "note_content": content,
-            "journal_file": f"journals/{journal_today:%Y_%m_%d}.md",
+            "journal_file": journal_relative_path(pair.summary.meeting_datetime.date()),
             "journal_link": f"- [[{page_name}]]",
         }
         meetings[meeting_id] = record
@@ -436,10 +501,11 @@ def commit_pair(pair: ImportPair, state: dict, state_path: Path, graph_dir: Path
     record["status"] = "page_written"
     atomic_write_state(state_path, state)
 
-    journal_path = graph_dir / record["journal_file"]
+    journal_path = graph_dir / journal_relative_path(pair.summary.meeting_datetime.date())
     if not is_within(journal_path, graph_dir / "journals"):
         raise ImportErrorForMeeting("planned journal path escapes the graph's journals folder")
     ensure_journal_link(journal_path, record["journal_link"])
+    record["journal_file"] = journal_relative_path(pair.summary.meeting_datetime.date())
     record["status"] = "complete"
     record.pop("note_content", None)
     atomic_write_state(state_path, state)

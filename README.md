@@ -15,9 +15,9 @@ The `.txt` transcript has no title or date in its contents. The importer parses 
 
 If multiple `.md` exports have the same `Date` value, the importer chooses the most recently modified stable version for the first import. A `(1)` or `(2)` filename suffix does not make a new meeting. The state key is the normalized `Date` value, so a later re-export of an already imported meeting is ignored and does not change the Logseq page. Missing or trashed export files never cause Logseq content to be deleted or changed.
 
-The page title is `Meeting YYYY-MM-DD <AI title>.md`. The importer replaces filename and Logseq delimiters in the title, and adds a numeric suffix if that page path already exists. It appends the page link to the journal for the local day when the import runs. Existing journal content is preserved.
+The page title is `Meeting YYYY-MM-DD <AI title>.md`. The importer replaces filename and Logseq delimiters in the title, and adds a numeric suffix if that page path already exists. It links the page from the journal for the meeting date, under an existing `### Meetings` section when present. If there is no such section, it adds one. Other journal content is preserved.
 
-Summary and transcript text are copied into the page. Text that could be parsed as a Logseq property, heading, tag, block/page reference, or macro is neutralized. Source exports are read only and never moved or changed.
+Summary and transcript text are copied into the page. Valid `[[page references]]` in summaries remain active Logseq links (for example, `[[Katerina]]`). Other syntax that could be parsed as a property, heading, tag, block reference, or macro is neutralized. Transcript text is treated as plain text, so page references in transcripts are neutralized. Source exports are read only and never moved or changed.
 
 ## Install
 
@@ -87,4 +87,20 @@ python3 -m unittest discover -s tests -v
 
 ## State and recovery
 
-The durable state file is `~/Library/Application Support/MacWhisperLogseqImporter/state.json`, outside the graph. It records file stability and imported meeting IDs across launchd runs, restarts, and export replacement. Page creation is exclusive: an existing page is never overwritten. The importer also checks for the exact journal link before appending, so a restart after a partial run will not add duplicate links.
+The durable state file is `~/Library/Application Support/MacWhisperLogseqImporter/state.json`, outside the graph. It records file stability and imported meeting IDs across launchd runs, restarts, and export replacement. Page creation is exclusive: an existing page is never overwritten. The importer checks for the exact journal link so a restart will not duplicate it. Completed imports are skipped on later scans, including after a manual edit or revert in Logseq.
+
+### Reimport after reverting an import
+
+Reverting pages or journal edits in Logseq does not reset importer state. The importer will continue to skip meetings marked complete. To reimport after reverting all of an import, stop the LaunchAgent and move its state folder aside as a backup, then reinstall it:
+
+```sh
+cd /Users/Martin.Blume/dev/private/logseq-macwhisper
+python3 install_launch_agent.py --uninstall
+mv "$HOME/Library/Application Support/MacWhisperLogseqImporter" \
+  "$HOME/Library/Application Support/MacWhisperLogseqImporter.backup-$(date +%Y%m%d-%H%M%S)"
+python3 install_launch_agent.py \
+  --export-dir "$HOME/Documents/mac-whisper-transcripts" \
+  --graph-dir "$HOME/Documents/logseq"
+```
+
+This makes the importer treat the available exports as new. Do this only after removing the prior imported pages and links; any page that remains will be preserved and a numeric suffix will be used. The LaunchAgent runs on load and every 30 seconds; each export must be stable across two scans before import.

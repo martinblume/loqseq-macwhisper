@@ -12,7 +12,8 @@ The importer uses only Python's standard library. It does not use AI models, ext
 - Import only when a Markdown summary and a matching transcript are both present and stable. The Markdown `Date` field identifies the meeting; pair the transcript by same-day filename timestamp and nearest time within the configured window. Do not rely on filename titles matching.
 - A later export with the same meeting date/time is a re-export of the same meeting. Do not duplicate or replace an imported Logseq page because of a re-export.
 - Missing export files must never remove or alter graph content.
-- Never overwrite an existing page. Preserve existing journal content and avoid duplicate meeting links.
+- Never overwrite an existing page. Preserve existing journal content, place the page link in the journal for the meeting date under `### Meetings` (creating the section if needed), and avoid duplicate meeting links.
+- Skip completed imports on later scans; do not restore or relocate graph content that a user manually edited or reverted.
 - Keep imports local and file-based. Do not add a network service, model call, plugin bridge, or extra dependency.
 - Keep per-meeting failures isolated: log the failure and continue scanning other meetings.
 - The configured AI title's location in MacWhisper exports is not yet verified. The current code uses the Markdown H1 as the page title. Do not claim this is the generated title or change title extraction without a representative export and a regression test.
@@ -34,6 +35,6 @@ The importer uses only Python's standard library. It does not use AI models, ext
 
 - Keep the runtime dependency-free and compatible with the Python version shipped/installed on current Apple Silicon macOS systems. Avoid third-party packages and shelling out except where the installer must call `launchctl`.
 - Make filesystem writes atomic where practical. Keep state outside the graph and preserve its recovery/idempotence behavior.
-- Treat filenames and imported text as untrusted input. Sanitize page names and neutralize Logseq syntax while retaining readable text.
+- Treat filenames and imported text as untrusted input. Sanitize page names and neutralize Logseq syntax while retaining readable text. Preserve valid `[[page references]]` in summaries as active Logseq links; transcript content remains plain text.
 - Keep defaults and setup instructions synchronized between the importer, installer, plist template, and README.
 - Do not broaden this into a general transcript manager; preserve the focused MacWhisper-to-Logseq workflow.
