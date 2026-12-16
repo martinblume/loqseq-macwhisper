@@ -37,6 +37,7 @@ DATE_LINE_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 TITLE_LINE_RE = re.compile(r"^\s*#\s+(.+?)\s*#*\s*$", re.MULTILINE)
+TITLE_BULLET_RE = re.compile(r"^[ \t]*[-+*]\s+\*{0,2}Title\*{0,2}\s*:\s*(.*?)\s*$", re.IGNORECASE | re.MULTILINE)
 TRANSCRIPT_TIME_RE = re.compile(
     r"(?P<date>20\d{2}-\d{2}-\d{2})[ _](?P<hour>\d{2})_(?P<minute>\d{2})_(?P<second>\d{2})"
 )
@@ -83,13 +84,40 @@ def parse_meeting_datetime(markdown: str) -> datetime:
 
 
 def parse_title(markdown: str) -> str:
-    match = TITLE_LINE_RE.search(markdown)
-    if not match:
+    title_match = TITLE_BULLET_RE.search(markdown)
+    if title_match:
+        explicit_title = clean_label(title_match.group(1))
+        if explicit_title:
+            return explicit_title
+
+    heading_match = TITLE_LINE_RE.search(markdown)
+    if not heading_match:
         raise ValueError("Markdown export has no top-level title")
-    title = match.group(1).strip()
-    if not title:
-        raise ValueError("Markdown export has an empty title")
-    return title
+
+    heading_title = clean_label(heading_match.group(1))
+    after_heading = markdown[heading_match.end():]
+    for line in after_heading.splitlines():
+        candidate = line.strip()
+        if not candidate:
+            continue
+        if re.fullmatch(r"-{3,}|\*{3,}|_{3,}", candidate):
+            continue
+        unbulleted = re.sub(r"^(?:[-+*])\s+", "", candidate)
+        if re.match(r"^\*{0,2}(?:Date|Duration|Participants?|Title)\s*:", unbulleted, re.IGNORECASE):
+            continue
+        if re.match(
+            r"^\*{0,2}(?:Summary|Key points|Decisions|Open questions|Action items)\*{0,2}\s*:",
+            unbulleted,
+            re.IGNORECASE,
+        ):
+            break
+        candidate = re.sub(r"^(?:[-+*])\s+", "", candidate)
+        candidate = clean_label(candidate)
+        if candidate and candidate.casefold() != "meeting - teams":
+            return candidate
+    if heading_title and heading_title.casefold() != "meeting - teams":
+        return heading_title
+    raise ValueError("Markdown export has no usable meeting title; waiting for a re-export")
 
 
 def clean_label(text: str) -> str:
@@ -105,6 +133,8 @@ def parse_bullet_tree(markdown: str) -> list[Bullet]:
     for line in markdown.splitlines():
         match = BULLET_RE.match(line)
         if not match:
+            continue
+        if re.match(r"^\*{0,2}Title\*{0,2}\s*:", match.group("text"), re.IGNORECASE):
             continue
         indent_text = match.group("indent").expandtabs(4)
         indent = len(indent_text)

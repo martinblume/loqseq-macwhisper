@@ -6,7 +6,7 @@ For project rules and test requirements, see [AGENTS.md](AGENTS.md) and [CONTRIB
 
 ## How it reads the supplied export format
 
-- The journal entry label currently uses the Markdown H1 and the meeting time; in the sample, it is `Meeting - Teams (16:16)`. It has not been confirmed whether MacWhisper puts your configured AI-generated title in that H1 or elsewhere, so the label may remain generic until the export detail is verified.
+- The journal entry title comes first from a `- Title: ...` line in the Markdown summary. That line is used as the meeting bullet label and omitted from the nested summary. If absent, the importer tries the first non-metadata line after the H1, then the H1 text itself. A missing title or the generic `Meeting - Teams` title is not imported; the importer waits for a re-export.
 - The canonical meeting identity and journal date come from the Markdown `**Date:**` line. The sample resolves to `2026-12-15 16:16`.
 - The summary is the Markdown bullet content under `Summary` and the other top-level summary sections, such as `Key points`, `Decisions`, `Open questions`, and `Action items`. The `Participants` line and export metadata are left out.
 - The transcript is the `.txt` file; each non-empty source line becomes one Logseq block.

@@ -17,7 +17,7 @@ The importer uses only Python's standard library. It does not use AI models, ext
 - Skip completed imports on later scans; do not restore or relocate graph content that a user manually edited or reverted.
 - Keep imports local and file-based. Do not add a network service, model call, plugin bridge, or extra dependency.
 - Keep per-meeting failures isolated: log the failure and continue scanning other meetings.
-- The configured AI title's location in MacWhisper exports is not yet verified. The current code uses the Markdown H1 as the journal entry label, with the time appended. Do not claim this is the generated title or change title extraction without a representative export and a regression test.
+- Use a non-empty `- Title:` value in the summary as the journal meeting label and omit that line from the imported summary. If absent, try the first non-metadata line after the H1, then the H1 text. Treat `Meeting - Teams` and an empty title as unusable and wait for a re-export. Keep title parsing covered by regression tests.
 
 ## Change and test workflow
 

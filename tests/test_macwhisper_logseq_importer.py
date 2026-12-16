@@ -13,6 +13,8 @@ import install_launch_agent as launch_agent
 
 SAMPLE_MD = """# Meeting - Teams
 
+- Title: RDM Data Model - central bank integration
+
 **Date:** 15. December 2026 at 16:16
 
 **Duration:** 12m 2s
@@ -59,11 +61,28 @@ class ImporterTests(unittest.TestCase):
             path = Path(temp) / "anything.md"
             path.write_text(SAMPLE_MD, encoding="utf-8")
             summary = importer.parse_summary_export(path)
-            self.assertEqual(summary.title, "Meeting - Teams")
+            self.assertEqual(summary.title, "RDM Data Model - central bank integration")
             self.assertEqual(summary.meeting_datetime, datetime(2026, 12, 15, 16, 16))
             self.assertIn("\t\t- Commit before the response", summary.summary_text)
             self.assertIn("\t- Decisions", summary.summary_text)
             self.assertNotIn("Participants", summary.summary_text)
+            self.assertNotIn("Title:", summary.summary_text)
+
+    def test_title_fallback_uses_post_heading_title_and_rejects_generic_title(self):
+        without_explicit_title = SAMPLE_MD.replace("- Title: RDM Data Model - central bank integration\n\n", "")
+        titled = without_explicit_title.replace("# Meeting - Teams\n", "# Meeting - Teams\n\nCentral bank integration\n")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "meeting.md"
+            path.write_text(titled, encoding="utf-8")
+            self.assertEqual(importer.parse_title(titled), "Central bank integration")
+            path.write_text(without_explicit_title, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "waiting for a re-export"):
+                importer.parse_summary_export(path)
+
+    def test_informative_heading_is_fallback_title(self):
+        markdown = SAMPLE_MD.replace("- Title: RDM Data Model - central bank integration\n\n", "")
+        markdown = markdown.replace("# Meeting - Teams", "# Quarterly Planning")
+        self.assertEqual(importer.parse_title(markdown), "Quarterly Planning")
 
     def test_pairs_by_date_and_nearest_time_not_title_and_uses_latest_reexport(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -136,12 +155,12 @@ class ImporterTests(unittest.TestCase):
             self.assertFalse(importer.commit_pair(pair, state, state_path, graph, False))
             self.assertIn("- Existing note", journal.read_text(encoding="utf-8"))
             journal_content = journal.read_text(encoding="utf-8")
-            self.assertIn("### Meetings\n\t- Meeting - Teams (16:16)", journal_content)
+            self.assertIn("### Meetings\n\t- RDM Data Model - central bank integration (16:16)", journal_content)
             self.assertIn("\t\t- Summary", journal_content)
             self.assertIn("\t\t- Transcript", journal_content)
             self.assertNotIn("[[Meeting 2026-12-15", journal_content)
             self.assertEqual(list((graph / "pages").iterdir()), [])
-            self.assertEqual(journal_content.count("Meeting - Teams (16:16)"), 1)
+            self.assertEqual(journal_content.count("RDM Data Model - central bank integration (16:16)"), 1)
 
     def test_completed_import_is_not_recreated_after_manual_revert(self):
         with tempfile.TemporaryDirectory() as temp:

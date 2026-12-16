@@ -4,7 +4,7 @@ This repository is a local MacWhisper-to-Logseq importer for a file-based Logseq
 
 ## Before changing behavior
 
-Keep the importer local and standard-library-only. Read the required behavior in `AGENTS.md`, especially the protections for source exports, existing journal content, re-exports, and missing files. The AI-generated title's location in the export is still unverified; the current implementation uses the Markdown H1 as the journal entry label.
+Keep the importer local and standard-library-only. Read the required behavior in `AGENTS.md`, especially the protections for source exports, existing journal content, re-exports, and missing files. The current title precedence is summary `- Title:` line, first non-metadata line after the H1, then a non-generic H1.
 
 ## Test every change
 
