@@ -4,9 +4,11 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+import plistlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import macwhisper_logseq_importer as importer
+import install_launch_agent as launch_agent
 
 
 SAMPLE_MD = """# Meeting - Teams
@@ -33,6 +35,25 @@ SAMPLE_MD = """# Meeting - Teams
 
 
 class ImporterTests(unittest.TestCase):
+    def test_launch_agent_records_custom_export_and_graph_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            export_dir = root / "Whisper exports"
+            graph_dir = root / "My Logseq graph"
+            plist = launch_agent.build_plist(export_dir, graph_dir, "/usr/bin/python3")
+            round_trip = plistlib.loads(plistlib.dumps(plist))
+            self.assertEqual(
+                round_trip["ProgramArguments"],
+                [
+                    "/usr/bin/python3",
+                    str(launch_agent.PROGRAM),
+                    "--export-dir",
+                    str(export_dir.resolve()),
+                    "--graph-dir",
+                    str(graph_dir.resolve()),
+                ],
+            )
+
     def test_extracts_title_date_and_nested_summary(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "anything.md"

@@ -29,16 +29,27 @@ Summary and transcript text are copied into the page. Text that could be parsed 
    python3 macwhisper_logseq_importer.py --dry-run
    ```
 
-   This previews currently pairable exports without waiting for the two stable scans. It does not write state or touch the graph. Defaults are `~/Documents/mac-whisper-transcripts` and `~/Documents/logseq`; the graph folder must already contain `pages/` and `journals/`.
+   This previews currently pairable exports without waiting for the two stable scans. It does not write state or touch the graph. The defaults are `~/Documents/mac-whisper-transcripts` and `~/Documents/logseq`; the graph folder must contain `pages/` and `journals/`. Override either path for a one-time run with `--export-dir` or `--graph-dir`:
+
+   ```sh
+   python3 macwhisper_logseq_importer.py \
+     --export-dir "$HOME/Documents/MacWhisper Exports" \
+     --graph-dir "$HOME/Documents/Work Logseq" \
+     --dry-run
+   ```
 
 3. Set up regular background runs with the included LaunchAgent installer:
 
    ```sh
    cd /Users/Martin.Blume/dev/private/logseq-macwhisper
-   python3 install_launch_agent.py
+   python3 install_launch_agent.py \
+     --export-dir "$HOME/Documents/mac-whisper-transcripts" \
+     --graph-dir "$HOME/Documents/logseq"
    ```
 
-   This installs `~/Library/LaunchAgents/com.local.macwhisper-logseq-importer.plist` and loads it for your macOS user. `launchd` starts the importer when the agent loads or you log in, then runs it every 30 seconds. Each export must be unchanged across two scans before import, giving MacWhisper time to finish writing both files. You do not need to keep Terminal open.
+   Replace the two paths with your actual folders. These values are saved in the generated plist, so later scheduled runs use them even when Terminal is closed. Re-run the installer with new paths to update them. If omitted, the defaults are `~/Documents/mac-whisper-transcripts` and `~/Documents/logseq`.
+
+   The installer writes `~/Library/LaunchAgents/com.local.macwhisper-logseq-importer.plist` and loads it for your macOS user. `launchd` starts the importer when the agent loads or you log in, then runs it every 30 seconds. Each export must be unchanged across two scans before import, giving MacWhisper time to finish writing both files. You do not need to keep Terminal open.
 
    Check whether the agent is loaded:
 

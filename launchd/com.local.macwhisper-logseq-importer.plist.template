@@ -8,6 +8,10 @@
 	<array>
 		<string>__PYTHON_EXECUTABLE__</string>
 		<string>__IMPORTER_SCRIPT__</string>
+		<string>--export-dir</string>
+		<string>__EXPORT_DIRECTORY__</string>
+		<string>--graph-dir</string>
+		<string>__GRAPH_DIRECTORY__</string>
 	</array>
 	<key>WorkingDirectory</key>
 	<string>__IMPORTER_DIRECTORY__</string>
