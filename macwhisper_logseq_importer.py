@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import hashlib
 import json
 import logging
 import os
 import re
+import stat
 import tempfile
 import time
 import unicodedata
@@ -41,8 +41,6 @@ TRANSCRIPT_TIME_RE = re.compile(
     r"(?P<date>20\d{2}-\d{2}-\d{2})[ _](?P<hour>\d{2})_(?P<minute>\d{2})_(?P<second>\d{2})"
 )
 BULLET_RE = re.compile(r"^(?P<indent>[ \t]*)(?:[-+*])\s+(?P<text>.*)$")
-INVALID_FILENAME_CHARS_RE = re.compile(r"[<>:\"/\\|?*\[\]#\x00-\x1f]")
-MULTISPACE_RE = re.compile(r"\s+")
 
 
 class ImportErrorForMeeting(Exception):
@@ -193,13 +191,6 @@ def parse_transcript_datetime(path: Path) -> datetime | None:
         return None
 
 
-def safe_page_title(title: str) -> str:
-    title = INVALID_FILENAME_CHARS_RE.sub("-", title)
-    title = MULTISPACE_RE.sub(" ", title).strip(" .\t")
-    title = title.rstrip(".")
-    return (title[:120].rstrip(" .") or "Untitled Meeting")
-
-
 def collect_files(export_dir: Path) -> list[Path]:
     return sorted(
         path for path in export_dir.rglob("*")
@@ -313,22 +304,14 @@ def render_transcript(text: str) -> str:
     return "\n".join(lines)
 
 
-def render_page(pair: ImportPair) -> str:
+def render_meeting_entry(pair: ImportPair) -> str:
     transcript = pair.transcript_path.read_text(encoding="utf-8-sig")
-    summary_part = pair.summary.summary_text
-    transcript_part = render_transcript(transcript)
-    return summary_part + "\n" + transcript_part + "\n"
-
-
-def page_filename(graph_dir: Path, meeting_date: date, title: str) -> str:
-    stem = f"Meeting {meeting_date:%Y-%m-%d} {safe_page_title(title)}"
-    pages_dir = graph_dir / "pages"
-    candidate = stem + ".md"
-    suffix = 2
-    while (pages_dir / candidate).exists():
-        candidate = f"{stem} ({suffix}).md"
-        suffix += 1
-    return candidate
+    title = neutralize_logseq_syntax(pair.summary.title).strip() or "Meeting"
+    time_label = pair.summary.meeting_datetime.strftime("%H:%M")
+    lines = [f"\t- {title} ({time_label})"]
+    lines.extend("\t\t" + line for line in pair.summary.summary_text.splitlines())
+    lines.extend("\t\t" + line for line in render_transcript(transcript).splitlines())
+    return "\n".join(lines)
 
 
 def atomic_write_state(path: Path, state: dict) -> None:
@@ -357,22 +340,26 @@ def load_state(path: Path) -> dict:
     return data
 
 
-def create_page_without_overwrite(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def atomic_write_text(path: Path, content: str) -> None:
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
     fd, temp_name = tempfile.mkstemp(prefix=".macwhisper-import-", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        os.link(temp_name, path)
-        path.chmod(0o644)
+        os.chmod(temp_name, mode)
+        os.replace(temp_name, path)
     finally:
         if os.path.exists(temp_name):
             os.unlink(temp_name)
 
 
-def ensure_journal_link(journal_path: Path, link_line: str) -> None:
+def journal_relative_path(meeting_date: date) -> str:
+    return f"journals/{meeting_date:%Y_%m_%d}.md"
+
+
+def ensure_journal_entry(journal_path: Path, entry_text: str) -> None:
     journal_path.parent.mkdir(parents=True, exist_ok=True)
     existing = journal_path.read_text(encoding="utf-8") if journal_path.exists() else ""
     lines = existing.splitlines(keepends=True)
@@ -403,42 +390,30 @@ def ensure_journal_link(journal_path: Path, link_line: str) -> None:
         return start, end, level
 
     bounds = section_bounds(lines)
-    start, end = (bounds[0], bounds[1]) if bounds else (-1, -1)
-    kept_in_section = False
-    cleaned: list[str] = []
-    for index, line in enumerate(lines):
-        if line.strip() == link_line:
-            inside = start < index < end
-            if inside and not kept_in_section:
-                cleaned.append(line)
-                kept_in_section = True
-            continue
-        cleaned.append(line)
-    lines = cleaned
+    entry_normalized = entry_text.replace("\r\n", "\n").replace("\r", "\n")
+    if bounds:
+        start, end, _ = bounds
+        section_text = "".join(lines[start + 1:end]).replace("\r\n", "\n").replace("\r", "\n")
+        if entry_normalized in section_text:
+            return
 
-    bounds = section_bounds(lines)
+    entry_lines = [line + newline for line in entry_text.splitlines()]
     if bounds is None:
         if lines and not lines[-1].endswith(("\n", "\r")):
             lines[-1] += newline
         if lines and lines[-1].strip():
             lines.append(newline)
-        lines.extend(["### Meetings" + newline, link_line + newline])
-    elif not kept_in_section:
+        lines.append("### Meetings" + newline)
+        lines.extend(entry_lines)
+    else:
         _, end, _ = bounds
         if end > 0 and not lines[end - 1].endswith(("\n", "\r")):
             lines[end - 1] += newline
-        lines.insert(end, link_line + newline)
+        lines[end:end] = entry_lines
 
     updated = "".join(lines)
     if updated != existing:
-        with journal_path.open("w", encoding="utf-8", newline="") as handle:
-            handle.write(updated)
-            handle.flush()
-            os.fsync(handle.fileno())
-
-
-def journal_relative_path(meeting_date: date) -> str:
-    return f"journals/{meeting_date:%Y_%m_%d}.md"
+        atomic_write_text(journal_path, updated)
 
 
 def is_within(path: Path, parent: Path) -> bool:
@@ -458,22 +433,17 @@ def commit_pair(pair: ImportPair, state: dict, state_path: Path, graph_dir: Path
         return False
 
     if not record:
-        content = render_page(pair)
-        file_name = page_filename(graph_dir, pair.summary.meeting_datetime.date(), pair.summary.title)
-        page_name = Path(file_name).stem
+        entry_text = render_meeting_entry(pair)
+        journal_file = journal_relative_path(pair.summary.meeting_datetime.date())
         record = {
             "status": "planned",
             "title": pair.summary.title,
-            "page_file": file_name,
-            "page_name": page_name,
-            "page_hash": hashlib.sha256(content.encode("utf-8")).hexdigest(),
-            "note_content": content,
-            "journal_file": journal_relative_path(pair.summary.meeting_datetime.date()),
-            "journal_link": f"- [[{page_name}]]",
+            "journal_file": journal_file,
+            "journal_entry": entry_text,
         }
         meetings[meeting_id] = record
         if dry_run:
-            LOG.info("Would create %s and append to %s", record["page_file"], record["journal_file"])
+            LOG.info("Would add meeting %s to %s", meeting_id, record["journal_file"])
             del meetings[meeting_id]
             return True
         atomic_write_state(state_path, state)
@@ -481,35 +451,19 @@ def commit_pair(pair: ImportPair, state: dict, state_path: Path, graph_dir: Path
         LOG.info("Would resume incomplete import %s", meeting_id)
         return True
 
-    pages_root = graph_dir / "pages"
-    page_path = pages_root / record["page_file"]
-    if not is_within(page_path, pages_root):
-        raise ImportErrorForMeeting("planned page path escapes the graph's pages folder")
-    content = record["note_content"]
-    expected_hash = record["page_hash"]
-    if page_path.exists():
-        actual_hash = hashlib.sha256(page_path.read_bytes()).hexdigest()
-        if actual_hash != expected_hash:
-            raise ImportErrorForMeeting(f"refusing to overwrite existing page: {page_path}")
-    else:
-        try:
-            create_page_without_overwrite(page_path, content)
-        except FileExistsError:
-            actual_hash = hashlib.sha256(page_path.read_bytes()).hexdigest()
-            if actual_hash != expected_hash:
-                raise ImportErrorForMeeting(f"page appeared during import; refusing to overwrite: {page_path}")
-    record["status"] = "page_written"
-    atomic_write_state(state_path, state)
-
-    journal_path = graph_dir / journal_relative_path(pair.summary.meeting_datetime.date())
+    meeting_journal = journal_relative_path(pair.summary.meeting_datetime.date())
+    journal_path = graph_dir / meeting_journal
     if not is_within(journal_path, graph_dir / "journals"):
         raise ImportErrorForMeeting("planned journal path escapes the graph's journals folder")
-    ensure_journal_link(journal_path, record["journal_link"])
-    record["journal_file"] = journal_relative_path(pair.summary.meeting_datetime.date())
+    if "journal_entry" not in record:
+        # Resume state created by an earlier page-based build without deleting pages.
+        record["journal_entry"] = render_meeting_entry(pair)
+    ensure_journal_entry(journal_path, record["journal_entry"])
+    record["journal_file"] = meeting_journal
     record["status"] = "complete"
-    record.pop("note_content", None)
+    record.pop("journal_entry", None)
     atomic_write_state(state_path, state)
-    LOG.info("Imported %s", page_path.name)
+    LOG.info("Imported meeting %s into %s", meeting_id, journal_path.name)
     return True
 
 

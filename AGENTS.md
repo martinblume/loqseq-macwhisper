@@ -2,7 +2,7 @@
 
 ## Project purpose
 
-This project imports MacWhisper's local Markdown summaries and plain-text transcripts into a file-based Logseq OG graph on macOS. It runs periodically as a per-user `launchd` agent. The repository root is the complete project.
+This project imports MacWhisper's local Markdown summaries and plain-text transcripts directly into the dated `### Meetings` section of a file-based Logseq OG journal on macOS. It runs periodically as a per-user `launchd` agent. The repository root contains the importer, installer, tests, and docs.
 
 The importer uses only Python's standard library. It does not use AI models, external APIs, MCP, the Logseq API, or network access. Default paths are `~/Documents/mac-whisper-transcripts` for exports and `~/Documents/logseq` for the graph. Persistent import state belongs under `~/Library/Application Support/MacWhisperLogseqImporter`, outside the graph.
 
@@ -10,13 +10,14 @@ The importer uses only Python's standard library. It does not use AI models, ext
 
 - Treat MacWhisper exports as read-only. Never rename, move, rewrite, or delete an export.
 - Import only when a Markdown summary and a matching transcript are both present and stable. The Markdown `Date` field identifies the meeting; pair the transcript by same-day filename timestamp and nearest time within the configured window. Do not rely on filename titles matching.
-- A later export with the same meeting date/time is a re-export of the same meeting. Do not duplicate or replace an imported Logseq page because of a re-export.
+- Add each meeting as a timestamped journal bullet with nested summary and collapsed transcript blocks. Do not create a standalone meeting page by default.
+- A later export with the same meeting date/time is a re-export of the same meeting. Do not duplicate or replace an imported journal entry because of a re-export.
 - Missing export files must never remove or alter graph content.
-- Never overwrite an existing page. Preserve existing journal content, place the page link in the journal for the meeting date under `### Meetings` (creating the section if needed), and avoid duplicate meeting links.
+- Preserve existing journal content, place the meeting block in the journal for the meeting date under `### Meetings` (creating the section if needed), and avoid duplicate entries.
 - Skip completed imports on later scans; do not restore or relocate graph content that a user manually edited or reverted.
 - Keep imports local and file-based. Do not add a network service, model call, plugin bridge, or extra dependency.
 - Keep per-meeting failures isolated: log the failure and continue scanning other meetings.
-- The configured AI title's location in MacWhisper exports is not yet verified. The current code uses the Markdown H1 as the page title. Do not claim this is the generated title or change title extraction without a representative export and a regression test.
+- The configured AI title's location in MacWhisper exports is not yet verified. The current code uses the Markdown H1 as the journal entry label, with the time appended. Do not claim this is the generated title or change title extraction without a representative export and a regression test.
 
 ## Change and test workflow
 
@@ -35,6 +36,6 @@ The importer uses only Python's standard library. It does not use AI models, ext
 
 - Keep the runtime dependency-free and compatible with the Python version shipped/installed on current Apple Silicon macOS systems. Avoid third-party packages and shelling out except where the installer must call `launchctl`.
 - Make filesystem writes atomic where practical. Keep state outside the graph and preserve its recovery/idempotence behavior.
-- Treat filenames and imported text as untrusted input. Sanitize page names and neutralize Logseq syntax while retaining readable text. Preserve valid `[[page references]]` in summaries as active Logseq links; transcript content remains plain text.
+- Treat filenames and imported text as untrusted input. Sanitize the journal entry label and neutralize risky Logseq syntax while retaining readable text. Preserve valid `[[page references]]` in summaries as active Logseq links; transcript content remains plain text.
 - Keep defaults and setup instructions synchronized between the importer, installer, plist template, and README.
 - Do not broaden this into a general transcript manager; preserve the focused MacWhisper-to-Logseq workflow.

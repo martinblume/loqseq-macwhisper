@@ -1,10 +1,10 @@
 # Contributing
 
-This repository is a local MacWhisper-to-Logseq importer for a file-based Logseq OG graph. It watches paired `.md` summary and `.txt` transcript exports, creates a meeting page, and links it from the current daily journal. Setup and behavior details are in [README.md](README.md); repository-specific agent instructions are in [AGENTS.md](AGENTS.md).
+This repository is a local MacWhisper-to-Logseq importer for a file-based Logseq OG graph. It watches paired `.md` summary and `.txt` transcript exports and adds each meeting under `### Meetings` in the journal for its date. It does not create standalone meeting pages by default. Setup and behavior details are in [README.md](README.md); repository-specific agent instructions are in [AGENTS.md](AGENTS.md).
 
 ## Before changing behavior
 
-Keep the importer local and standard-library-only. Read the required behavior in `AGENTS.md`, especially the protections for source exports, existing graph pages, journal content, re-exports, and missing files. The AI-generated title's location in the export is still unverified; the current implementation uses the Markdown H1.
+Keep the importer local and standard-library-only. Read the required behavior in `AGENTS.md`, especially the protections for source exports, existing journal content, re-exports, and missing files. The AI-generated title's location in the export is still unverified; the current implementation uses the Markdown H1 as the journal entry label.
 
 ## Test every change
 

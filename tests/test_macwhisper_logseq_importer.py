@@ -107,13 +107,13 @@ class ImporterTests(unittest.TestCase):
             md.write_text(summary_md, encoding="utf-8")
             txt.write_text("# heading\n\nname:: [[Page]]\n#tag", encoding="utf-8")
             summary = importer.parse_summary_export(md)
-            page = importer.render_page(importer.ImportPair(summary, txt))
-            self.assertIn("- [[Katerina]]: Implement the first version", page)
-            self.assertIn("＃ heading", page)
-            self.assertIn("name∷ [［Page］]", page)
-            self.assertIn("＃tag", page)
-            self.assertIn("  collapsed:: true", page)
-            self.assertEqual(page.count("\t- "), 13)
+            entry = importer.render_meeting_entry(importer.ImportPair(summary, txt))
+            self.assertIn("\t\t\t- [[Katerina]]: Implement the first version", entry)
+            self.assertIn("＃ heading", entry)
+            self.assertIn("name∷ [［Page］]", entry)
+            self.assertIn("＃tag", entry)
+            self.assertIn("\t\t  collapsed:: true", entry)
+            self.assertIn("\t\t\t- name∷ [［Page］]", entry)
 
     def test_commit_is_idempotent_and_preserves_existing_journal(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -135,9 +135,13 @@ class ImporterTests(unittest.TestCase):
             self.assertTrue(importer.commit_pair(pair, state, state_path, graph, False))
             self.assertFalse(importer.commit_pair(pair, state, state_path, graph, False))
             self.assertIn("- Existing note", journal.read_text(encoding="utf-8"))
-            self.assertIn("### Meetings\n- [[Meeting 2026-12-15 Meeting - Teams]]", journal.read_text(encoding="utf-8"))
-            self.assertEqual(len(list((graph / "pages").glob("Meeting 2026-12-15*.md"))), 1)
-            self.assertEqual(journal.read_text(encoding="utf-8").count("[[Meeting 2026-12-15 Meeting - Teams]]"), 1)
+            journal_content = journal.read_text(encoding="utf-8")
+            self.assertIn("### Meetings\n\t- Meeting - Teams (16:16)", journal_content)
+            self.assertIn("\t\t- Summary", journal_content)
+            self.assertIn("\t\t- Transcript", journal_content)
+            self.assertNotIn("[[Meeting 2026-12-15", journal_content)
+            self.assertEqual(list((graph / "pages").iterdir()), [])
+            self.assertEqual(journal_content.count("Meeting - Teams (16:16)"), 1)
 
     def test_completed_import_is_not_recreated_after_manual_revert(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -173,12 +177,6 @@ class ImporterTests(unittest.TestCase):
             self.assertEqual(old_journal.read_text(encoding="utf-8"), f"### Notes\n{meeting_link}\n")
             self.assertFalse((journals / "2026_12_15.md").exists())
             self.assertEqual(list((graph / "pages").iterdir()), [])
-
-    def test_safe_page_title_removes_logseq_and_filename_delimiters(self):
-        title = importer.safe_page_title("bad/name: #tag [page]?")
-        for forbidden in "/:#[]?":
-            self.assertNotIn(forbidden, title)
-
 
 if __name__ == "__main__":
     unittest.main()

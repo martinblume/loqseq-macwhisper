@@ -6,18 +6,18 @@ For project rules and test requirements, see [AGENTS.md](AGENTS.md) and [CONTRIB
 
 ## How it reads the supplied export format
 
-- The current implementation uses the Markdown H1 as the page title; it is `Meeting - Teams` in the sample. It has not been confirmed whether MacWhisper puts your configured AI-generated title in that H1 or elsewhere, so the page title may remain generic until that export detail is verified.
-- The canonical meeting identity and page date come from the Markdown `**Date:**` line. The sample resolves to `2026-12-15 16:16`.
+- The journal entry label currently uses the Markdown H1 and the meeting time; in the sample, it is `Meeting - Teams (16:16)`. It has not been confirmed whether MacWhisper puts your configured AI-generated title in that H1 or elsewhere, so the label may remain generic until the export detail is verified.
+- The canonical meeting identity and journal date come from the Markdown `**Date:**` line. The sample resolves to `2026-12-15 16:16`.
 - The summary is the Markdown bullet content under `Summary` and the other top-level summary sections, such as `Key points`, `Decisions`, `Open questions`, and `Action items`. The `Participants` line and export metadata are left out.
 - The transcript is the `.txt` file; each non-empty source line becomes one Logseq block.
 
 The `.txt` transcript has no title or date in its contents. The importer parses its date/time from the filename and pairs it with the Markdown `Date` line: same calendar day, nearest timestamp within five minutes. It ignores title text when pairing. If there is no unique transcript match, it logs the ambiguity and leaves that meeting unimported.
 
-If multiple `.md` exports have the same `Date` value, the importer chooses the most recently modified stable version for the first import. A `(1)` or `(2)` filename suffix does not make a new meeting. The state key is the normalized `Date` value, so a later re-export of an already imported meeting is ignored and does not change the Logseq page. Missing or trashed export files never cause Logseq content to be deleted or changed.
+If multiple `.md` exports have the same `Date` value, the importer chooses the most recently modified stable version for the first import. A `(1)` or `(2)` filename suffix does not make a new meeting. The state key is the normalized `Date` value, so a later re-export of an already imported meeting is ignored and does not change the journal entry. Missing or trashed export files never cause Logseq content to be deleted or changed.
 
-The page title is `Meeting YYYY-MM-DD <AI title>.md`. The importer replaces filename and Logseq delimiters in the title, and adds a numeric suffix if that page path already exists. It links the page from the journal for the meeting date, under an existing `### Meetings` section when present. If there is no such section, it adds one. Other journal content is preserved.
+By default, no meeting page is created. The importer adds a timestamped meeting bullet, its summary, and a collapsed transcript directly under `### Meetings` in the journal for the meeting date. If the journal has no `### Meetings` section, it adds one. Other journal content is preserved. If you later decide a meeting belongs on an existing topic page, move the journal block there manually in Logseq.
 
-Summary and transcript text are copied into the page. Valid `[[page references]]` in summaries remain active Logseq links (for example, `[[Katerina]]`). Other syntax that could be parsed as a property, heading, tag, block reference, or macro is neutralized. Transcript text is treated as plain text, so page references in transcripts are neutralized. Source exports are read only and never moved or changed.
+Summary and transcript text are copied into the journal. Valid `[[page references]]` in summaries remain active Logseq links (for example, `[[Katerina]]`). Other syntax that could be parsed as a property, heading, tag, block reference, or macro is neutralized. Transcript text is treated as plain text, so page references in transcripts are neutralized. Source exports are read only and never moved or changed.
 
 ## Install
 
@@ -87,11 +87,11 @@ python3 -m unittest discover -s tests -v
 
 ## State and recovery
 
-The durable state file is `~/Library/Application Support/MacWhisperLogseqImporter/state.json`, outside the graph. It records file stability and imported meeting IDs across launchd runs, restarts, and export replacement. Page creation is exclusive: an existing page is never overwritten. The importer checks for the exact journal link so a restart will not duplicate it. Completed imports are skipped on later scans, including after a manual edit or revert in Logseq.
+The durable state file is `~/Library/Application Support/MacWhisperLogseqImporter/state.json`, outside the graph. It records file stability and imported meeting IDs across launchd runs, restarts, and export replacement. The importer checks for the exact meeting entry so a restart will not duplicate it. Completed imports are skipped on later scans, including after a manual edit or revert in Logseq.
 
 ### Reimport after reverting an import
 
-Reverting pages or journal edits in Logseq does not reset importer state. The importer will continue to skip meetings marked complete. To reimport after reverting all of an import, stop the LaunchAgent and move its state folder aside as a backup, then reinstall it:
+Reverting journal edits in Logseq does not reset importer state. The importer will continue to skip meetings marked complete. Before switching from the earlier page-based importer, remove any generated meeting pages and revert their journal links. To reimport after reverting all prior imports, stop the LaunchAgent and move its state folder aside as a backup, then reinstall it:
 
 ```sh
 cd /Users/Martin.Blume/dev/private/logseq-macwhisper
@@ -103,4 +103,4 @@ python3 install_launch_agent.py \
   --graph-dir "$HOME/Documents/logseq"
 ```
 
-This makes the importer treat the available exports as new. Do this only after removing the prior imported pages and links; any page that remains will be preserved and a numeric suffix will be used. The LaunchAgent runs on load and every 30 seconds; each export must be stable across two scans before import.
+This makes the importer treat available exports as new. Do this only after reverting the prior imported journal entries and removing old standalone meeting pages created by the earlier version. The current importer creates inline journal entries and does not delete old pages. The LaunchAgent runs on load and every 30 seconds; each export must be stable across two scans before import.
