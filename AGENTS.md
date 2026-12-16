@@ -1,0 +1,39 @@
+# Agent instructions
+
+## Project purpose
+
+This project imports MacWhisper's local Markdown summaries and plain-text transcripts into a file-based Logseq OG graph on macOS. It runs periodically as a per-user `launchd` agent. The repository root is the complete project.
+
+The importer uses only Python's standard library. It does not use AI models, external APIs, MCP, the Logseq API, or network access. Default paths are `~/Documents/mac-whisper-transcripts` for exports and `~/Documents/logseq` for the graph. Persistent import state belongs under `~/Library/Application Support/MacWhisperLogseqImporter`, outside the graph.
+
+## Required behavior
+
+- Treat MacWhisper exports as read-only. Never rename, move, rewrite, or delete an export.
+- Import only when a Markdown summary and a matching transcript are both present and stable. The Markdown `Date` field identifies the meeting; pair the transcript by same-day filename timestamp and nearest time within the configured window. Do not rely on filename titles matching.
+- A later export with the same meeting date/time is a re-export of the same meeting. Do not duplicate or replace an imported Logseq page because of a re-export.
+- Missing export files must never remove or alter graph content.
+- Never overwrite an existing page. Preserve existing journal content and avoid duplicate meeting links.
+- Keep imports local and file-based. Do not add a network service, model call, plugin bridge, or extra dependency.
+- Keep per-meeting failures isolated: log the failure and continue scanning other meetings.
+- The configured AI title's location in MacWhisper exports is not yet verified. The current code uses the Markdown H1 as the page title. Do not claim this is the generated title or change title extraction without a representative export and a regression test.
+
+## Change and test workflow
+
+- Every code or behavior change must be tested before it is considered complete. Run the full standard-library suite:
+
+  ```sh
+  python3 -m unittest discover -s tests -v
+  ```
+
+- Add or update a regression test for each behavior change. Tests must use temporary directories and synthetic/redacted content; never point tests at the user's real export folder or Logseq graph.
+- For documentation-only changes, run the test suite as a final repository check as well.
+- When changing launchd setup, validate the generated plist with `plistlib` in a test or a local check. Do not install, unload, or alter the user's LaunchAgent as part of tests.
+- Before finishing, report what changed, which checks ran, and any check that could not be completed.
+
+## Implementation guidance
+
+- Keep the runtime dependency-free and compatible with the Python version shipped/installed on current Apple Silicon macOS systems. Avoid third-party packages and shelling out except where the installer must call `launchctl`.
+- Make filesystem writes atomic where practical. Keep state outside the graph and preserve its recovery/idempotence behavior.
+- Treat filenames and imported text as untrusted input. Sanitize page names and neutralize Logseq syntax while retaining readable text.
+- Keep defaults and setup instructions synchronized between the importer, installer, plist template, and README.
+- Do not broaden this into a general transcript manager; preserve the focused MacWhisper-to-Logseq workflow.

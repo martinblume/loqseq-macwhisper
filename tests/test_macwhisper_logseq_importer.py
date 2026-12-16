@@ -1,0 +1,123 @@
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import macwhisper_logseq_importer as importer
+
+
+SAMPLE_MD = """# Meeting - Teams
+
+**Date:** 15. December 2026 at 16:16
+
+**Duration:** 12m 2s
+
+---
+
+- Participants: [[Marcin]], [[Martin]]
+- Summary:
+\t- First summary item
+- Key points:
+\t- Transaction flow
+\t\t- Commit before the response
+- **Decisions:**
+\t- Use one transaction
+- Open questions:
+\t- Which collection?
+- Action items:
+\t- TODO Implement the first version
+"""
+
+
+class ImporterTests(unittest.TestCase):
+    def test_extracts_title_date_and_nested_summary(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "anything.md"
+            path.write_text(SAMPLE_MD, encoding="utf-8")
+            summary = importer.parse_summary_export(path)
+            self.assertEqual(summary.title, "Meeting - Teams")
+            self.assertEqual(summary.meeting_datetime, datetime(2026, 12, 15, 16, 16))
+            self.assertIn("\t\t- Commit before the response", summary.summary_text)
+            self.assertIn("\t- Decisions", summary.summary_text)
+            self.assertNotIn("Participants", summary.summary_text)
+
+    def test_pairs_by_date_and_nearest_time_not_title_and_uses_latest_reexport(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            old_md = root / "Old title 2026-12-15 16_16_21.md"
+            new_md = root / "AI title changed 2026-12-15 16_16_21 (1).md"
+            txt = root / "Different transcript label 2026-12-15 16_16_49.txt"
+            old_md.write_text(SAMPLE_MD, encoding="utf-8")
+            new_md.write_text(SAMPLE_MD.replace("First summary item", "Updated summary item"), encoding="utf-8")
+            txt.write_text("Transcript line", encoding="utf-8")
+            os.utime(old_md, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(new_md, ns=(2_000_000_000, 2_000_000_000))
+            pairs, errors = importer.find_pairs([old_md, new_md, txt], None)
+            self.assertEqual(errors, [])
+            self.assertEqual(len(pairs), 1)
+            self.assertEqual(pairs[0].summary.path, new_md)
+            self.assertEqual(pairs[0].transcript_path, txt)
+
+    def test_tied_transcript_candidates_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            md = root / "Meeting.md"
+            md.write_text(SAMPLE_MD, encoding="utf-8")
+            one = root / "A 2026-12-15 16_15_00.txt"
+            two = root / "B 2026-12-15 16_17_00.txt"
+            one.write_text("A", encoding="utf-8")
+            two.write_text("B", encoding="utf-8")
+            pairs, errors = importer.find_pairs([md, one, two], None)
+            self.assertEqual(pairs, [])
+            self.assertTrue(any("Ambiguous transcript match" in error for error in errors))
+
+    def test_render_escapes_logseq_markup_and_preserves_transcript_lines(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            md = root / "Meeting.md"
+            txt = root / "Meeting 2026-12-15 16_16_21.txt"
+            md.write_text(SAMPLE_MD, encoding="utf-8")
+            txt.write_text("# heading\n\nname:: [[Page]]\n#tag", encoding="utf-8")
+            summary = importer.parse_summary_export(md)
+            page = importer.render_page(importer.ImportPair(summary, txt))
+            self.assertIn("＃ heading", page)
+            self.assertIn("name∷ [［Page］]", page)
+            self.assertIn("＃tag", page)
+            self.assertIn("  collapsed:: true", page)
+            self.assertEqual(page.count("\t- "), 13)
+
+    def test_commit_is_idempotent_and_preserves_existing_journal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            graph = root / "graph"
+            (graph / "pages").mkdir(parents=True)
+            journals = graph / "journals"
+            journals.mkdir()
+            today = datetime.now().astimezone().date()
+            journal = journals / f"{today:%Y_%m_%d}.md"
+            journal.write_text("- Existing note\n", encoding="utf-8")
+            md = root / "Meeting.md"
+            txt = root / "Meeting 2026-12-15 16_16_21.txt"
+            md.write_text(SAMPLE_MD, encoding="utf-8")
+            txt.write_text("Transcript line", encoding="utf-8")
+            pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            state_path = root / "outside-graph" / "state.json"
+            state = {"version": 1, "observed": {}, "meetings": {}}
+
+            self.assertTrue(importer.commit_pair(pair, state, state_path, graph, False))
+            self.assertFalse(importer.commit_pair(pair, state, state_path, graph, False))
+            self.assertIn("- Existing note", journal.read_text(encoding="utf-8"))
+            self.assertEqual(len(list((graph / "pages").glob("Meeting 2026-12-15*.md"))), 1)
+            self.assertEqual(journal.read_text(encoding="utf-8").count("[[Meeting 2026-12-15 Meeting - Teams]]"), 1)
+
+    def test_safe_page_title_removes_logseq_and_filename_delimiters(self):
+        title = importer.safe_page_title("bad/name: #tag [page]?")
+        for forbidden in "/:#[]?":
+            self.assertNotIn(forbidden, title)
+
+
+if __name__ == "__main__":
+    unittest.main()

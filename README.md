@@ -1,0 +1,79 @@
+# MacWhisper exports to Logseq OG
+
+This project runs a local Python importer on macOS to copy paired MacWhisper `.md` summaries and `.txt` transcripts into a file-based Logseq OG graph. `launchd` schedules regular scans. The importer uses Python's standard library and does not call AI models, APIs, MCP servers, or network services.
+
+For project rules and test requirements, see [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## How it reads the supplied export format
+
+- The current implementation uses the Markdown H1 as the page title; it is `Meeting - Teams` in the sample. It has not been confirmed whether MacWhisper puts your configured AI-generated title in that H1 or elsewhere, so the page title may remain generic until that export detail is verified.
+- The canonical meeting identity and page date come from the Markdown `**Date:**` line. The sample resolves to `2026-12-15 16:16`.
+- The summary is the Markdown bullet content under `Summary` and the other top-level summary sections, such as `Key points`, `Decisions`, `Open questions`, and `Action items`. The `Participants` line and export metadata are left out.
+- The transcript is the `.txt` file; each non-empty source line becomes one Logseq block.
+
+The `.txt` transcript has no title or date in its contents. The importer parses its date/time from the filename and pairs it with the Markdown `Date` line: same calendar day, nearest timestamp within five minutes. It ignores title text when pairing. If there is no unique transcript match, it logs the ambiguity and leaves that meeting unimported.
+
+If multiple `.md` exports have the same `Date` value, the importer chooses the most recently modified stable version for the first import. A `(1)` or `(2)` filename suffix does not make a new meeting. The state key is the normalized `Date` value, so a later re-export of an already imported meeting is ignored and does not change the Logseq page. Missing or trashed export files never cause Logseq content to be deleted or changed.
+
+The page title is `Meeting YYYY-MM-DD <AI title>.md`. The importer replaces filename and Logseq delimiters in the title, and adds a numeric suffix if that page path already exists. It appends the page link to the journal for the local day when the import runs. Existing journal content is preserved.
+
+Summary and transcript text are copied into the page. Text that could be parsed as a Logseq property, heading, tag, block/page reference, or macro is neutralized. Source exports are read only and never moved or changed.
+
+## Install
+
+1. Confirm Python 3 is available: `python3 --version`.
+2. In Terminal, go to this project folder. Preview the current exports:
+
+   ```sh
+   cd /Users/Martin.Blume/dev/private/logseq-macwhisper
+   python3 macwhisper_logseq_importer.py --dry-run
+   ```
+
+   This previews currently pairable exports without waiting for the two stable scans. It does not write state or touch the graph. Defaults are `~/Documents/mac-whisper-transcripts` and `~/Documents/logseq`; the graph folder must already contain `pages/` and `journals/`.
+
+3. Set up regular background runs with the included LaunchAgent installer:
+
+   ```sh
+   cd /Users/Martin.Blume/dev/private/logseq-macwhisper
+   python3 install_launch_agent.py
+   ```
+
+   This installs `~/Library/LaunchAgents/com.local.macwhisper-logseq-importer.plist` and loads it for your macOS user. `launchd` starts the importer when the agent loads or you log in, then runs it every 30 seconds. Each export must be unchanged across two scans before import, giving MacWhisper time to finish writing both files. You do not need to keep Terminal open.
+
+   Check whether the agent is loaded:
+
+   ```sh
+   launchctl print gui/$(id -u)/com.local.macwhisper-logseq-importer
+   ```
+
+   Check its output and errors:
+
+   ```sh
+   tail -f ~/Library/Logs/MacWhisperLogseqImporter.log ~/Library/Logs/MacWhisperLogseqImporter.err
+   ```
+
+4. To stop automatic runs and remove the LaunchAgent:
+
+   ```sh
+   cd /Users/Martin.Blume/dev/private/logseq-macwhisper
+   python3 install_launch_agent.py --uninstall
+   ```
+
+   Run the installer again to load it later. The plist template is included at `launchd/com.local.macwhisper-logseq-importer.plist.template`; normally the installer generates the personalized plist for you.
+
+## macOS folder access
+
+The LaunchAgent needs read access to `~/Documents/mac-whisper-transcripts` and write access to the Logseq graph. If the `--dry-run` command gets `Operation not permitted`, grant Documents access to the app running Python in **System Settings → Privacy & Security → Files & Folders**. If launchd logs the same error, macOS may require granting access to the Python executable recorded in the generated plist under **Privacy & Security → Full Disk Access**. Do not change directory `chmod` settings to work around macOS privacy controls.
+
+## Tests
+
+Run the standard-library tests with:
+
+```sh
+cd /Users/Martin.Blume/dev/private/logseq-macwhisper
+python3 -m unittest discover -s tests -v
+```
+
+## State and recovery
+
+The durable state file is `~/Library/Application Support/MacWhisperLogseqImporter/state.json`, outside the graph. It records file stability and imported meeting IDs across launchd runs, restarts, and export replacement. Page creation is exclusive: an existing page is never overwritten. The importer also checks for the exact journal link before appending, so a restart after a partial run will not add duplicate links.
