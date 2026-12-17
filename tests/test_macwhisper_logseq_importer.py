@@ -165,6 +165,246 @@ class ImporterTests(unittest.TestCase):
             self.assertEqual(list((graph / "pages").iterdir()), [])
             self.assertEqual(journal_content.count("RDM Data Model - central bank integration (16:16)"), 1)
 
+    def test_newer_export_updates_unchanged_imported_meeting_block(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            graph = root / "graph"
+            (graph / "pages").mkdir(parents=True)
+            journals = graph / "journals"
+            journals.mkdir()
+            journal = journals / "2026_12_15.md"
+            journal.write_text(
+                "### Meetings\n\t- Existing meeting\n"
+                "- ### Notes\n\t- Keep existing note\n"
+                "- ### Tasks\n\t- Keep existing task\n",
+                encoding="utf-8",
+            )
+            md = root / "Meeting.md"
+            txt = root / "Meeting 2026-12-15 16_16_21.txt"
+            md.write_text(SAMPLE_MD, encoding="utf-8")
+            txt.write_text("Transcript line", encoding="utf-8")
+            first_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            state_path = root / "outside-graph" / "state.json"
+            state = {"version": 1, "observed": {}, "meetings": {}}
+
+            self.assertTrue(importer.commit_pair(first_pair, state, state_path, graph, False))
+            md.write_text(
+                SAMPLE_MD.replace("RDM Data Model - central bank integration", "Updated meeting title")
+                .replace("First summary item", "Regenerated summary item"),
+                encoding="utf-8",
+            )
+            newer_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            self.assertTrue(importer.commit_pair(newer_pair, state, state_path, graph, False))
+
+            journal_content = journal.read_text(encoding="utf-8")
+            self.assertIn("Updated meeting title (16:16)", journal_content)
+            self.assertIn("Regenerated summary item", journal_content)
+            self.assertNotIn("First summary item", journal_content)
+            self.assertNotIn("RDM Data Model - central bank integration (16:16)", journal_content)
+            self.assertEqual(journal_content.count("(16:16)"), 1)
+            self.assertIn("\n- ### Notes\n\t- Keep existing note\n", journal_content)
+            self.assertIn("\n- ### Tasks\n\t- Keep existing task\n", journal_content)
+
+    def test_newer_export_does_not_replace_a_manually_edited_block(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            graph = root / "graph"
+            (graph / "pages").mkdir(parents=True)
+            journals = graph / "journals"
+            journals.mkdir()
+            journal = journals / "2026_12_15.md"
+            journal.write_text("### Meetings\n", encoding="utf-8")
+            md = root / "Meeting.md"
+            txt = root / "Meeting 2026-12-15 16_16_21.txt"
+            md.write_text(SAMPLE_MD, encoding="utf-8")
+            txt.write_text("Transcript line", encoding="utf-8")
+            first_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            state_path = root / "outside-graph" / "state.json"
+            state = {"version": 1, "observed": {}, "meetings": {}}
+            importer.commit_pair(first_pair, state, state_path, graph, False)
+
+            edited = journal.read_text(encoding="utf-8").replace("First summary item", "My manual note")
+            journal.write_text(edited, encoding="utf-8")
+            md.write_text(SAMPLE_MD.replace("First summary item", "Regenerated summary item"), encoding="utf-8")
+            newer_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+
+            self.assertFalse(importer.commit_pair(newer_pair, state, state_path, graph, False))
+            self.assertEqual(journal.read_text(encoding="utf-8"), edited)
+            self.assertIn("last_attempted_export", state["meetings"][first_pair.summary.meeting_id])
+            self.assertFalse(importer.commit_pair(newer_pair, state, state_path, graph, False))
+            self.assertEqual(journal.read_text(encoding="utf-8"), edited)
+
+    def test_newer_export_does_not_recreate_a_deleted_meeting_block(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            graph = root / "graph"
+            (graph / "journals").mkdir(parents=True)
+            journal = graph / "journals" / "2026_12_15.md"
+            journal.write_text("### Meetings\n", encoding="utf-8")
+            md = root / "Meeting.md"
+            txt = root / "Meeting 2026-12-15 16_16_21.txt"
+            md.write_text(SAMPLE_MD, encoding="utf-8")
+            txt.write_text("Transcript line", encoding="utf-8")
+            first_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            state_path = root / "outside-graph" / "state.json"
+            state = {"version": 1, "observed": {}, "meetings": {}}
+            importer.commit_pair(first_pair, state, state_path, graph, False)
+
+            journal.write_text("### Meetings\n\t- Keep this journal note\n", encoding="utf-8")
+            md.write_text(SAMPLE_MD.replace("First summary item", "Regenerated summary item"), encoding="utf-8")
+            newer_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+
+            self.assertFalse(importer.commit_pair(newer_pair, state, state_path, graph, False))
+            journal_content = journal.read_text(encoding="utf-8")
+            self.assertEqual(journal_content, "### Meetings\n\t- Keep this journal note\n")
+            self.assertNotIn("Regenerated summary item", journal_content)
+
+    def test_newer_export_does_not_move_a_meeting_back_from_a_topic_page(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            graph = root / "graph"
+            (graph / "journals").mkdir(parents=True)
+            (graph / "pages").mkdir()
+            journal = graph / "journals" / "2026_12_15.md"
+            journal.write_text("### Meetings\n", encoding="utf-8")
+            topic_page = graph / "pages" / "RDM.md"
+            topic_page.write_text("# RDM\n", encoding="utf-8")
+            md = root / "Meeting.md"
+            txt = root / "Meeting 2026-12-15 16_16_21.txt"
+            md.write_text(SAMPLE_MD, encoding="utf-8")
+            txt.write_text("Transcript line", encoding="utf-8")
+            first_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            state_path = root / "outside-graph" / "state.json"
+            state = {"version": 1, "observed": {}, "meetings": {}}
+            importer.commit_pair(first_pair, state, state_path, graph, False)
+            imported_block = state["meetings"][first_pair.summary.meeting_id]["rendered_entry"]
+
+            journal.write_text("### Meetings\n", encoding="utf-8")
+            topic_page.write_text("# RDM\n" + imported_block + "\n", encoding="utf-8")
+            md.write_text(SAMPLE_MD.replace("First summary item", "Regenerated summary item"), encoding="utf-8")
+            newer_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            moved_page_content = topic_page.read_text(encoding="utf-8")
+
+            self.assertFalse(importer.commit_pair(newer_pair, state, state_path, graph, False))
+            self.assertEqual(journal.read_text(encoding="utf-8"), "### Meetings\n")
+            self.assertEqual(topic_page.read_text(encoding="utf-8"), moved_page_content)
+            self.assertIn("First summary item", moved_page_content)
+            self.assertNotIn("Regenerated summary item", moved_page_content)
+            self.assertIn("last_attempted_export", state["meetings"][first_pair.summary.meeting_id])
+
+    def test_title_only_edit_is_preserved_while_newer_summary_updates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            graph = root / "graph"
+            (graph / "journals").mkdir(parents=True)
+            journal = graph / "journals" / "2026_12_15.md"
+            journal.write_text("### Meetings\n", encoding="utf-8")
+            md = root / "Meeting.md"
+            txt = root / "Meeting 2026-12-15 16_16_21.txt"
+            md.write_text(SAMPLE_MD, encoding="utf-8")
+            txt.write_text("Transcript line", encoding="utf-8")
+            first_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            state_path = root / "outside-graph" / "state.json"
+            state = {"version": 1, "observed": {}, "meetings": {}}
+            importer.commit_pair(first_pair, state, state_path, graph, False)
+
+            journal.write_text(
+                journal.read_text(encoding="utf-8").replace(
+                    "\t- RDM Data Model - central bank integration (16:16)",
+                    "\t- My manually chosen title",
+                ),
+                encoding="utf-8",
+            )
+            md.write_text(SAMPLE_MD.replace("First summary item", "Regenerated summary item"), encoding="utf-8")
+            newer_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+
+            self.assertTrue(importer.commit_pair(newer_pair, state, state_path, graph, False))
+            journal_content = journal.read_text(encoding="utf-8")
+            self.assertIn("\t- My manually chosen title", journal_content)
+            self.assertIn("Regenerated summary item", journal_content)
+            self.assertNotIn("First summary item", journal_content)
+
+    def test_newer_export_updates_legacy_import_by_transcript_not_title(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            graph = root / "graph"
+            (graph / "journals").mkdir(parents=True)
+            journal = graph / "journals" / "2026_12_15.md"
+            journal.write_text(
+                "### Meetings\n"
+                "\t- My manually chosen title\n"
+                "\t\t- Summary\n"
+                "\t\t\t- First summary item\n"
+                "\t\t- Transcript\n"
+                "\t\t  collapsed:: true\n"
+                "\t\t\t- Transcript line\n",
+                encoding="utf-8",
+            )
+            md = root / "Meeting.md"
+            txt = root / "Meeting 2026-12-15 16_16_21.txt"
+            md.write_text(SAMPLE_MD.replace("First summary item", "Regenerated summary item"), encoding="utf-8")
+            txt.write_text("Transcript line", encoding="utf-8")
+            pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            state_path = root / "outside-graph" / "state.json"
+            state = {
+                "version": 1,
+                "observed": {},
+                "meetings": {
+                    pair.summary.meeting_id: {
+                        "status": "complete",
+                        "title": pair.summary.title,
+                        "journal_file": "journals/2026_12_15.md",
+                    }
+                },
+            }
+
+            self.assertTrue(importer.commit_pair(pair, state, state_path, graph, False))
+            journal_content = journal.read_text(encoding="utf-8")
+            self.assertIn("\t- My manually chosen title", journal_content)
+            self.assertIn("Regenerated summary item", journal_content)
+            self.assertNotIn("First summary item", journal_content)
+            self.assertEqual(journal_content.count("My manually chosen title"), 1)
+
+    def test_legacy_import_uses_unique_high_similarity_transcript_match(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            graph = root / "graph"
+            (graph / "journals").mkdir(parents=True)
+            journal = graph / "journals" / "2026_12_15.md"
+            md = root / "Meeting.md"
+            txt = root / "Meeting 2026-12-15 16_16_21.txt"
+            transcript = "\n".join(f"transcript line {index:02d}" for index in range(40))
+            md.write_text(SAMPLE_MD, encoding="utf-8")
+            txt.write_text(transcript, encoding="utf-8")
+            old_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            old_entry = importer.render_meeting_entry(old_pair)
+            old_entry = old_entry.replace(
+                "\t- RDM Data Model - central bank integration (16:16)",
+                "\t- My manually chosen title",
+            ).replace("transcript line 20", "slightly edited old transcript line")
+            journal.write_text("### Meetings\n" + old_entry + "\n", encoding="utf-8")
+
+            md.write_text(SAMPLE_MD.replace("First summary item", "Regenerated summary item"), encoding="utf-8")
+            newer_pair = importer.ImportPair(importer.parse_summary_export(md), txt)
+            state_path = root / "outside-graph" / "state.json"
+            state = {
+                "version": 1,
+                "observed": {},
+                "meetings": {
+                    newer_pair.summary.meeting_id: {
+                        "status": "complete",
+                        "title": newer_pair.summary.title,
+                        "journal_file": "journals/2026_12_15.md",
+                    }
+                },
+            }
+
+            self.assertTrue(importer.commit_pair(newer_pair, state, state_path, graph, False))
+            journal_content = journal.read_text(encoding="utf-8")
+            self.assertIn("\t- My manually chosen title", journal_content)
+            self.assertIn("Regenerated summary item", journal_content)
+            self.assertNotIn("slightly edited old transcript line", journal_content)
+
     def test_meeting_entry_stays_inside_meetings_before_logseq_heading_blocks(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

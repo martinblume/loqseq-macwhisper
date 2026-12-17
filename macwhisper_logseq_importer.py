@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -233,6 +235,10 @@ def file_signature(path: Path) -> str:
     return f"{info.st_size}:{info.st_mtime_ns}"
 
 
+def content_fingerprint(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def update_observations(paths: Iterable[Path], state: dict) -> set[str]:
     old = state.setdefault("observed", {})
     current: dict[str, dict[str, object]] = {}
@@ -344,6 +350,15 @@ def render_meeting_entry(pair: ImportPair) -> str:
     return "\n".join(lines)
 
 
+def pair_fingerprint(pair: ImportPair) -> str:
+    digest = hashlib.sha256()
+    for path in (pair.summary.path, pair.transcript_path):
+        content = path.read_bytes()
+        digest.update(len(content).to_bytes(8, "big"))
+        digest.update(content)
+    return digest.hexdigest()
+
+
 def atomic_write_state(path: Path, state: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(prefix=".state-", suffix=".tmp", dir=path.parent)
@@ -447,6 +462,160 @@ def ensure_journal_entry(journal_path: Path, entry_text: str) -> None:
         atomic_write_text(journal_path, updated)
 
 
+def update_journal_entry(
+    journal_path: Path,
+    meeting_id: str,
+    entry_text: str,
+    previous_entry: str | None,
+    previous_title: str | None,
+    transcript_text: str,
+    preserve_title: bool,
+    dry_run: bool = False,
+) -> tuple[str, bool, bool] | None:
+    """Update a completed meeting in place without touching surrounding journal text.
+
+    When the prior rendered entry is known, require an exact match, allowing a
+    title-only user edit. Older state files lack that snapshot, so locate a unique
+    meeting block by its transcript text, which is independent of its title.
+    """
+    if not journal_path.exists():
+        return None
+    existing = journal_path.read_text(encoding="utf-8")
+    lines = existing.splitlines(keepends=True)
+    newline = "\r\n" if "\r\n" in existing else "\n"
+
+    def heading(line: str) -> tuple[int, str] | None:
+        match = re.match(r"^\s*(?:[-+*]\s+)?(#{1,6})\s+(.+?)\s*#*\s*$", line.rstrip("\r\n"))
+        return (len(match.group(1)), match.group(2).strip().casefold()) if match else None
+
+    start = None
+    level = 0
+    for index, line in enumerate(lines):
+        found = heading(line)
+        if found and found[1] == "meetings":
+            start, level = index, found[0]
+            break
+    if start is None:
+        return None
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        found = heading(lines[index])
+        if found and found[0] <= level:
+            end = index
+            break
+
+    section_lines = [line.rstrip("\r\n") for line in lines[start + 1:end]]
+
+    def find_sequence(sequence: list[str]) -> list[int]:
+        if not sequence:
+            return []
+        return [
+            index for index in range(len(section_lines) - len(sequence) + 1)
+            if section_lines[index:index + len(sequence)] == sequence
+        ]
+
+    transcript_block = ["\t\t" + line for line in render_transcript(transcript_text).splitlines()]
+    previous_lines = previous_entry.splitlines() if previous_entry else []
+    prior_sequence = previous_lines[1:] if previous_lines else []
+    prior_matches = find_sequence(prior_sequence) if prior_sequence else []
+    legacy_matches = find_sequence(transcript_block) if not previous_entry else []
+
+    if previous_entry and len(prior_matches) == 1:
+        block_start = prior_matches[0] - 1
+        while block_start >= 0 and not re.match(r"^\t- ", section_lines[block_start]):
+            block_start -= 1
+        if block_start < 0:
+            LOG.warning("Cannot update meeting %s in %s: saved content has no parent bullet", meeting_id, journal_path.name)
+            return None
+        current_header = section_lines[block_start]
+        saved_header = previous_lines[0]
+        preserve_title = preserve_title or current_header != saved_header
+    elif not previous_entry:
+        if len(legacy_matches) == 1:
+            block_start = legacy_matches[0] - 1
+            while block_start >= 0 and not re.match(r"^\t- ", section_lines[block_start]):
+                block_start -= 1
+        elif not legacy_matches:
+            source_lines = [
+                re.sub(r"\s+", " ", line[3:].strip()).casefold()
+                for line in render_transcript(transcript_text).splitlines()
+                if line.startswith("\t- ")
+            ]
+            scored: list[tuple[float, int]] = []
+            top_level = [i for i, line in enumerate(section_lines) if re.match(r"^\t- ", line)]
+            for position, candidate_start in enumerate(top_level):
+                candidate_end = top_level[position + 1] if position + 1 < len(top_level) else len(section_lines)
+                candidate = section_lines[candidate_start:candidate_end]
+                transcript_index = next(
+                    (i for i, line in enumerate(candidate) if line.strip() == "- Transcript"),
+                    None,
+                )
+                if transcript_index is None:
+                    continue
+                candidate_lines = [
+                    re.sub(r"\s+", " ", line[len("\t\t\t- "):].strip()).casefold()
+                    for line in candidate[transcript_index + 1:]
+                    if line.startswith("\t\t\t- ")
+                ]
+                if len(source_lines) < 10 or len(candidate_lines) < 10:
+                    continue
+                score = difflib.SequenceMatcher(None, source_lines, candidate_lines, autojunk=False).ratio()
+                scored.append((score, candidate_start))
+            scored.sort(reverse=True)
+            if scored and scored[0][0] >= 0.95 and (len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.15):
+                block_start = scored[0][1]
+                LOG.info("Matched legacy meeting %s by transcript similarity (%.3f)", meeting_id, scored[0][0])
+            else:
+                best = scored[0][0] if scored else 0.0
+                LOG.warning(
+                    "Cannot update legacy meeting %s in %s: no unique transcript match (best similarity %.3f)",
+                    meeting_id,
+                    journal_path.name,
+                    best,
+                )
+                return None
+        else:
+            LOG.warning("Cannot update legacy meeting %s in %s: transcript match is ambiguous", meeting_id, journal_path.name)
+            return None
+        if block_start < 0:
+            LOG.warning("Cannot update legacy meeting %s in %s: transcript has no parent bullet", meeting_id, journal_path.name)
+            return None
+        current_header = section_lines[block_start]
+        expected_label = neutralize_logseq_syntax(previous_title or "").strip()
+        current_label = re.sub(r"^\t- ", "", current_header).strip()
+        current_label = re.sub(r"\s+\(\d{2}:\d{2}\)$", "", current_label)
+        preserve_title = preserve_title or not expected_label or current_label != expected_label
+    else:
+        matches = len(prior_matches) if previous_entry else len(legacy_matches)
+        LOG.warning("Cannot update meeting %s in %s: expected one unchanged content match, found %d", meeting_id, journal_path.name, matches)
+        return None
+
+    block_end = block_start + 1
+    while block_end < len(section_lines) and not re.match(r"^\t- ", section_lines[block_end]):
+        block_end += 1
+    new_block_lines = entry_text.splitlines()
+    if preserve_title:
+        new_block_lines[0] = section_lines[block_start]
+    new_block = "\n".join(new_block_lines)
+    old_block = "\n".join(section_lines[block_start:block_end])
+    if new_block == old_block:
+        return old_block, preserve_title, False
+    if section_lines[block_start + 1:block_end] == new_block_lines[1:]:
+        return old_block, preserve_title, False
+    section_lines[block_start:block_end] = new_block_lines
+    body = "\n".join(section_lines)
+    original_body = "".join(lines[start + 1:end])
+    if original_body.endswith(("\n", "\r")) and body and not body.endswith("\n"):
+        body += "\n"
+    lines[start + 1:end] = [body.replace("\n", newline)] if body else []
+
+    updated = "".join(lines)
+    changed = updated != existing
+    if changed and not dry_run:
+        atomic_write_text(journal_path, updated)
+    return new_block, preserve_title, changed
+
+
 def is_within(path: Path, parent: Path) -> bool:
     try:
         path.resolve().relative_to(parent.resolve())
@@ -468,8 +637,70 @@ def commit_pair(
     record = meetings.get(meeting_id)
     if record and record.get("status") == "complete":
         if not reimport_completed:
-            LOG.info("Already imported meeting %s; skipping re-export", meeting_id)
-            return False
+            source_fingerprint = pair_fingerprint(pair)
+            entry_text = render_meeting_entry(pair)
+            if record.get("source_fingerprint") == source_fingerprint:
+                return False
+            meeting_journal = record.get("journal_file") or journal_relative_path(pair.summary.meeting_datetime.date())
+            journal_path = graph_dir / meeting_journal
+            if not is_within(journal_path, graph_dir / "journals"):
+                raise ImportErrorForMeeting("planned journal path escapes the graph's journals folder")
+            try:
+                journal_signature = content_fingerprint(journal_path) if journal_path.exists() else "missing"
+            except OSError:
+                journal_signature = "unavailable"
+            if (
+                record.get("last_attempted_export") == source_fingerprint
+                and record.get("last_attempted_journal") == journal_signature
+            ):
+                return False
+
+            if record.get("rendered_entry") == entry_text:
+                if not dry_run:
+                    record["source_fingerprint"] = source_fingerprint
+                    record.pop("last_attempted_export", None)
+                    record.pop("last_attempted_journal", None)
+                    atomic_write_state(state_path, state)
+                return False
+
+            updated = update_journal_entry(
+                journal_path,
+                meeting_id,
+                entry_text,
+                record.get("rendered_entry"),
+                record.get("title"),
+                pair.transcript_path.read_text(encoding="utf-8-sig"),
+                bool(record.get("preserve_title")),
+                dry_run,
+            )
+            if not updated:
+                if not dry_run:
+                    record["last_attempted_export"] = source_fingerprint
+                    try:
+                        record["last_attempted_journal"] = content_fingerprint(journal_path) if journal_path.exists() else "missing"
+                    except OSError:
+                        record["last_attempted_journal"] = "unavailable"
+                    atomic_write_state(state_path, state)
+                return False
+            rendered_block, preserve_title, changed = updated
+            if dry_run:
+                if changed:
+                    LOG.info("Would update meeting %s from newer export in %s", meeting_id, journal_path.name)
+                return changed
+            record["title"] = pair.summary.title
+            record["journal_file"] = meeting_journal
+            record["rendered_entry"] = rendered_block
+            record["source_fingerprint"] = source_fingerprint
+            record.pop("last_attempted_export", None)
+            record.pop("last_attempted_journal", None)
+            if preserve_title:
+                record["preserve_title"] = True
+            else:
+                record.pop("preserve_title", None)
+            atomic_write_state(state_path, state)
+            if changed:
+                LOG.info("Updated meeting %s from newer export in %s", meeting_id, journal_path.name)
+            return changed
         entry_text = render_meeting_entry(pair)
         meeting_journal = journal_relative_path(pair.summary.meeting_datetime.date())
         journal_path = graph_dir / meeting_journal
@@ -480,6 +711,8 @@ def commit_pair(
             return True
         ensure_journal_entry(journal_path, entry_text)
         record["journal_file"] = meeting_journal
+        record["rendered_entry"] = entry_text
+        record["source_fingerprint"] = pair_fingerprint(pair)
         atomic_write_state(state_path, state)
         LOG.info("Reimported completed meeting %s into %s", meeting_id, journal_path.name)
         return True
@@ -513,7 +746,8 @@ def commit_pair(
     ensure_journal_entry(journal_path, record["journal_entry"])
     record["journal_file"] = meeting_journal
     record["status"] = "complete"
-    record.pop("journal_entry", None)
+    record["rendered_entry"] = record.pop("journal_entry", None) or render_meeting_entry(pair)
+    record["source_fingerprint"] = pair_fingerprint(pair)
     atomic_write_state(state_path, state)
     LOG.info("Imported meeting %s into %s", meeting_id, journal_path.name)
     return True

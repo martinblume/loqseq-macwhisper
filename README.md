@@ -13,7 +13,7 @@ For project rules and test requirements, see [AGENTS.md](AGENTS.md) and [CONTRIB
 
 The `.txt` transcript has no title or date in its contents. The importer parses its date/time from the filename and pairs it with the Markdown `Date` line: same calendar day, nearest timestamp within five minutes. It ignores title text when pairing. If there is no unique transcript match, it logs the ambiguity and leaves that meeting unimported.
 
-If multiple `.md` exports have the same `Date` value, the importer chooses the most recently modified stable version for the first import. A `(1)` or `(2)` filename suffix does not make a new meeting. The state key is the normalized `Date` value, so a later re-export of an already imported meeting is ignored and does not change the journal entry. Missing or trashed export files never cause Logseq content to be deleted or changed.
+If multiple `.md` exports have the same `Date` value, the importer chooses the most recently modified stable version. A `(1)` or `(2)` filename suffix does not make a new meeting. The state key is the normalized `Date` value, so a later re-export updates the existing meeting block instead of adding a duplicate. The importer saves its last rendered block in state and replaces it only if the journal still matches that version. A title-only user edit is preserved while the summary and transcript refresh; other manual edits, moved blocks, and reverted blocks are left alone. For older state files without a saved block, it locates a unique block by its transcript text, independent of the title. Missing or trashed export files never cause Logseq content to be deleted or changed.
 
 By default, no meeting page is created. The importer adds a timestamped meeting bullet, its summary, and a collapsed transcript directly under `### Meetings` in the journal for the meeting date. If the journal has no `### Meetings` section, it adds one. Other journal content is preserved. If you later decide a meeting belongs on an existing topic page, move the journal block there manually in Logseq.
 
@@ -87,7 +87,7 @@ python3 -m unittest discover -s tests -v
 
 ## State and recovery
 
-The durable state file is `~/Library/Application Support/MacWhisperLogseqImporter/state.json`, outside the graph. It records file stability and imported meeting IDs across launchd runs, restarts, and export replacement. The importer checks for the exact meeting entry so a restart will not duplicate it. By default, completed imports are skipped on later scans, including after a manual edit or revert in Logseq.
+The durable state file is `~/Library/Application Support/MacWhisperLogseqImporter/state.json`, outside the graph. It records file stability, imported meeting IDs, source content fingerprints, and the last generated meeting block across launchd runs, restarts, and export replacement. Unchanged exports are skipped. A newer stable export updates the existing block only if its imported content still matches the saved version. A manually changed title is kept while the nested summary and transcript update; other manual edits or reverted blocks are left alone. Legacy records without a saved block are matched using exact transcript text or a high, unique similarity match; unsuccessful matches are retried only when the export or journal changes.
 
 While testing, if you reset the graph between runs but keep the state folder, install the LaunchAgent with `--reimport-completed`:
 
