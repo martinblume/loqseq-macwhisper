@@ -115,7 +115,7 @@ def parse_title(markdown: str) -> str:
         candidate = clean_label(candidate)
         if candidate and candidate.casefold() != "meeting - teams":
             return candidate
-    if heading_title and heading_title.casefold() != "meeting - teams":
+    if heading_title:
         return heading_title
     raise ValueError("Markdown export has no usable meeting title; waiting for a re-export")
 

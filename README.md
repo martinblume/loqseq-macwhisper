@@ -6,7 +6,7 @@ For project rules and test requirements, see [AGENTS.md](AGENTS.md) and [CONTRIB
 
 ## How it reads the supplied export format
 
-- The journal entry title comes first from a `- Title: ...` line in the Markdown summary. That line is used as the meeting bullet label and omitted from the nested summary. If absent, the importer tries the first non-metadata line after the H1, then the H1 text itself. A missing title or the generic `Meeting - Teams` title is not imported; the importer waits for a re-export.
+- The journal entry title comes first from a `- Title: ...` line in the Markdown summary. That line is used as the meeting bullet label and omitted from the nested summary. If absent, the importer tries the first non-metadata line after the H1, then the H1 text itself. If the only available title is MacWhisper's generic `Meeting - Teams` heading, it uses that label rather than skipping the meeting.
 - The canonical meeting identity and journal date come from the Markdown `**Date:**` line. The sample resolves to `2026-12-15 16:16`.
 - The summary is the Markdown bullet content under `Summary` and the other top-level summary sections, such as `Key points`, `Decisions`, `Open questions`, and `Action items`. The `Participants` line and export metadata are left out.
 - The transcript is the `.txt` file; each non-empty source line becomes one Logseq block.

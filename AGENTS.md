@@ -18,7 +18,7 @@ The importer uses only Python's standard library. It does not use AI models, ext
 - Skip completed imports on later scans; do not restore or relocate graph content that a user manually edited or reverted.
 - Keep imports local and file-based. Do not add a network service, model call, plugin bridge, or extra dependency.
 - Keep per-meeting failures isolated: log the failure and continue scanning other meetings.
-- Use a non-empty `- Title:` value in the summary as the journal meeting label and omit that line from the imported summary. If absent, try the first non-metadata line after the H1, then the H1 text. Treat `Meeting - Teams` and an empty title as unusable and wait for a re-export. Keep title parsing covered by regression tests.
+- Use a non-empty `- Title:` value in the summary as the journal meeting label and omit that line from the imported summary. If absent, try the first non-metadata line after the H1, then the H1 text. If the only available title is the generic `Meeting - Teams` heading, use it as the journal meeting label. Wait for a re-export only when there is no usable title or heading. Keep title parsing covered by regression tests.
 
 ## Change and test workflow
 

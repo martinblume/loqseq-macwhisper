@@ -72,7 +72,7 @@ class ImporterTests(unittest.TestCase):
             self.assertNotIn("Participants", summary.summary_text)
             self.assertNotIn("Title:", summary.summary_text)
 
-    def test_title_fallback_uses_post_heading_title_and_rejects_generic_title(self):
+    def test_title_fallback_uses_post_heading_title_then_generic_heading(self):
         without_explicit_title = SAMPLE_MD.replace("- Title: RDM Data Model - central bank integration\n\n", "")
         titled = without_explicit_title.replace("# Meeting - Teams\n", "# Meeting - Teams\n\nCentral bank integration\n")
         with tempfile.TemporaryDirectory() as temp:
@@ -80,8 +80,7 @@ class ImporterTests(unittest.TestCase):
             path.write_text(titled, encoding="utf-8")
             self.assertEqual(importer.parse_title(titled), "Central bank integration")
             path.write_text(without_explicit_title, encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "waiting for a re-export"):
-                importer.parse_summary_export(path)
+            self.assertEqual(importer.parse_summary_export(path).title, "Meeting - Teams")
 
     def test_informative_heading_is_fallback_title(self):
         markdown = SAMPLE_MD.replace("- Title: RDM Data Model - central bank integration\n\n", "")
