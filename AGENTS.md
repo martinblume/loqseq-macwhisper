@@ -12,6 +12,7 @@ The importer uses only Python's standard library. It does not use AI models, ext
 - Import only when a Markdown summary and a matching transcript are both present and stable. The Markdown `Date` field identifies the meeting; pair the transcript by same-day filename timestamp and nearest time within the configured window. Do not rely on filename titles matching.
 - Add each meeting as a timestamped journal bullet with nested summary and collapsed transcript blocks. Do not create a standalone meeting page by default.
 - A later export with the same meeting date/time is a re-export of the same meeting. Do not duplicate or replace an imported journal entry because of a re-export.
+- During development, `--reimport-completed` may be used after the graph has been reset while importer state is retained. The normal/default mode continues to skip completed imports.
 - Missing export files must never remove or alter graph content.
 - Preserve existing journal content, place the meeting block in the journal for the meeting date under `### Meetings` (creating the section if needed), and avoid duplicate entries.
 - Skip completed imports on later scans; do not restore or relocate graph content that a user manually edited or reverted.

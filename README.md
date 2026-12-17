@@ -87,7 +87,18 @@ python3 -m unittest discover -s tests -v
 
 ## State and recovery
 
-The durable state file is `~/Library/Application Support/MacWhisperLogseqImporter/state.json`, outside the graph. It records file stability and imported meeting IDs across launchd runs, restarts, and export replacement. The importer checks for the exact meeting entry so a restart will not duplicate it. Completed imports are skipped on later scans, including after a manual edit or revert in Logseq.
+The durable state file is `~/Library/Application Support/MacWhisperLogseqImporter/state.json`, outside the graph. It records file stability and imported meeting IDs across launchd runs, restarts, and export replacement. The importer checks for the exact meeting entry so a restart will not duplicate it. By default, completed imports are skipped on later scans, including after a manual edit or revert in Logseq.
+
+While testing, if you reset the graph between runs but keep the state folder, install the LaunchAgent with `--reimport-completed`:
+
+```sh
+python3 install_launch_agent.py \
+  --export-dir "$HOME/Documents/mac-whisper-transcripts" \
+  --graph-dir "$HOME/Documents/logseq" \
+  --reimport-completed
+```
+
+This makes completed meetings eligible for import again when the graph was reset. Identical journal entries are still deduplicated. Remove the flag by reinstalling the agent without it once testing is complete; normal runs then skip completed meetings.
 
 ### Reimport after reverting an import
 

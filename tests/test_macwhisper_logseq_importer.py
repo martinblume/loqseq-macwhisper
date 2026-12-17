@@ -55,6 +55,10 @@ class ImporterTests(unittest.TestCase):
                     str(graph_dir.resolve()),
                 ],
             )
+            testing_plist = launch_agent.build_plist(
+                export_dir, graph_dir, "/usr/bin/python3", reimport_completed=True
+            )
+            self.assertEqual(testing_plist["ProgramArguments"][-1], "--reimport-completed")
 
     def test_extracts_title_date_and_nested_summary(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -162,6 +166,27 @@ class ImporterTests(unittest.TestCase):
             self.assertEqual(list((graph / "pages").iterdir()), [])
             self.assertEqual(journal_content.count("RDM Data Model - central bank integration (16:16)"), 1)
 
+    def test_meeting_entry_stays_inside_meetings_before_logseq_heading_blocks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            journal = root / "2026_12_15.md"
+            journal.write_text(
+                "### Meetings\n"
+                "\t- Existing meeting\n"
+                "- ### Tasks\n"
+                "\t- Keep this task\n"
+                "- ### Notes\n"
+                "\t- Keep this note\n",
+                encoding="utf-8",
+            )
+            entry = "\t- New meeting (16:16)\n\t\t- Summary\n\t\t\t- Details"
+
+            importer.ensure_journal_entry(journal, entry)
+            content = journal.read_text(encoding="utf-8")
+            self.assertIn("\t- Existing meeting\n" + entry + "\n- ### Tasks", content)
+            self.assertLess(content.index(entry), content.index("- ### Tasks"))
+            self.assertLess(content.index("- ### Tasks"), content.index("- ### Notes"))
+
     def test_completed_import_is_not_recreated_after_manual_revert(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -196,6 +221,39 @@ class ImporterTests(unittest.TestCase):
             self.assertEqual(old_journal.read_text(encoding="utf-8"), f"### Notes\n{meeting_link}\n")
             self.assertFalse((journals / "2026_12_15.md").exists())
             self.assertEqual(list((graph / "pages").iterdir()), [])
+
+    def test_reimport_completed_adds_entry_after_graph_reset_without_duplicates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            graph = root / "graph"
+            (graph / "pages").mkdir(parents=True)
+            journals = graph / "journals"
+            journals.mkdir()
+            journal = journals / "2026_12_15.md"
+            journal.write_text("### Meetings\n", encoding="utf-8")
+            summary_path = root / "Meeting.md"
+            transcript_path = root / "Meeting 2026-12-15 16_16_21.txt"
+            summary_path.write_text(SAMPLE_MD, encoding="utf-8")
+            transcript_path.write_text("Transcript line", encoding="utf-8")
+            pair = importer.ImportPair(importer.parse_summary_export(summary_path), transcript_path)
+            state_path = root / "outside-graph" / "state.json"
+            state = {
+                "version": 1,
+                "observed": {},
+                "meetings": {
+                    pair.summary.meeting_id: {
+                        "status": "complete",
+                        "title": pair.summary.title,
+                        "journal_file": "journals/2026_12_15.md",
+                    }
+                },
+            }
+
+            self.assertTrue(importer.commit_pair(pair, state, state_path, graph, False, reimport_completed=True))
+            first_result = journal.read_text(encoding="utf-8")
+            self.assertTrue(importer.commit_pair(pair, state, state_path, graph, False, reimport_completed=True))
+            self.assertEqual(journal.read_text(encoding="utf-8"), first_result)
+            self.assertEqual(first_result.count("RDM Data Model - central bank integration (16:16)"), 1)
 
 if __name__ == "__main__":
     unittest.main()

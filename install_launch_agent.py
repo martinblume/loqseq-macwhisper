@@ -24,19 +24,27 @@ def launchctl(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(["/bin/launchctl", *args], check=check, text=True, capture_output=True)
 
 
-def build_plist(export_dir: Path, graph_dir: Path, python_executable: str = sys.executable) -> dict:
+def build_plist(
+    export_dir: Path,
+    graph_dir: Path,
+    python_executable: str = sys.executable,
+    reimport_completed: bool = False,
+) -> dict:
     export_path = export_dir.expanduser().resolve()
     graph_path = graph_dir.expanduser().resolve()
+    program_arguments = [
+        python_executable,
+        str(PROGRAM),
+        "--export-dir",
+        str(export_path),
+        "--graph-dir",
+        str(graph_path),
+    ]
+    if reimport_completed:
+        program_arguments.append("--reimport-completed")
     return {
         "Label": LABEL,
-        "ProgramArguments": [
-            python_executable,
-            str(PROGRAM),
-            "--export-dir",
-            str(export_path),
-            "--graph-dir",
-            str(graph_path),
-        ],
+        "ProgramArguments": program_arguments,
         "WorkingDirectory": str(ROOT),
         "RunAtLoad": True,
         "StartInterval": 30,
@@ -46,12 +54,12 @@ def build_plist(export_dir: Path, graph_dir: Path, python_executable: str = sys.
     }
 
 
-def install(export_dir: Path, graph_dir: Path) -> None:
+def install(export_dir: Path, graph_dir: Path, reimport_completed: bool = False) -> None:
     if not PROGRAM.is_file():
         raise FileNotFoundError(PROGRAM)
     PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    plist = build_plist(export_dir, graph_dir)
+    plist = build_plist(export_dir, graph_dir, reimport_completed=reimport_completed)
     fd, temp_name = tempfile.mkstemp(prefix=f".{LABEL}-", suffix=".plist", dir=PLIST_PATH.parent)
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -91,9 +99,13 @@ def main() -> int:
         default=Path.home() / "Documents" / "logseq",
         help="Logseq graph folder containing pages/ and journals/ (default: ~/Documents/logseq)",
     )
+    parser.add_argument(
+        "--reimport-completed", action="store_true",
+        help="re-add completed meetings after resetting the graph during testing",
+    )
     args = parser.parse_args()
     try:
-        uninstall() if args.uninstall else install(args.export_dir, args.graph_dir)
+        uninstall() if args.uninstall else install(args.export_dir, args.graph_dir, args.reimport_completed)
         return 0
     except Exception as error:
         print(f"LaunchAgent setup failed: {error}", file=sys.stderr)

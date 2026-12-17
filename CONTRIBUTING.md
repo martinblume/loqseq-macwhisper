@@ -4,7 +4,7 @@ This repository is a local MacWhisper-to-Logseq importer for a file-based Logseq
 
 ## Before changing behavior
 
-Keep the importer local and standard-library-only. Read the required behavior in `AGENTS.md`, especially the protections for source exports, existing journal content, re-exports, and missing files. The current title precedence is summary `- Title:` line, first non-metadata line after the H1, then a non-generic H1.
+Keep the importer local and standard-library-only. Read the required behavior in `AGENTS.md`, especially the protections for source exports, existing journal content, re-exports, and missing files. The current title precedence is summary `- Title:` line, first non-metadata line after the H1, then a non-generic H1. Use `--reimport-completed` only for repeat testing after resetting the graph; omit it for normal operation.
 
 ## Test every change
 

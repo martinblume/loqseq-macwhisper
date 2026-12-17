@@ -396,7 +396,8 @@ def ensure_journal_entry(journal_path: Path, entry_text: str) -> None:
     newline = "\r\n" if "\r\n" in existing else "\n"
 
     def heading(line: str) -> tuple[int, str] | None:
-        match = re.match(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$", line.rstrip("\r\n"))
+        # Logseq OG journals may serialize headings as list blocks, e.g. `- ### Notes`.
+        match = re.match(r"^\s*(?:[-+*]\s+)?(#{1,6})\s+(.+?)\s*#*\s*$", line.rstrip("\r\n"))
         if not match:
             return None
         return len(match.group(1)), match.group(2).strip().casefold()
@@ -454,13 +455,34 @@ def is_within(path: Path, parent: Path) -> bool:
         return False
 
 
-def commit_pair(pair: ImportPair, state: dict, state_path: Path, graph_dir: Path, dry_run: bool) -> bool:
+def commit_pair(
+    pair: ImportPair,
+    state: dict,
+    state_path: Path,
+    graph_dir: Path,
+    dry_run: bool,
+    reimport_completed: bool = False,
+) -> bool:
     meeting_id = pair.summary.meeting_id
     meetings = state.setdefault("meetings", {})
     record = meetings.get(meeting_id)
     if record and record.get("status") == "complete":
-        LOG.info("Already imported meeting %s; skipping re-export", meeting_id)
-        return False
+        if not reimport_completed:
+            LOG.info("Already imported meeting %s; skipping re-export", meeting_id)
+            return False
+        entry_text = render_meeting_entry(pair)
+        meeting_journal = journal_relative_path(pair.summary.meeting_datetime.date())
+        journal_path = graph_dir / meeting_journal
+        if not is_within(journal_path, graph_dir / "journals"):
+            raise ImportErrorForMeeting("planned journal path escapes the graph's journals folder")
+        if dry_run:
+            LOG.info("Would reimport completed meeting %s into %s", meeting_id, journal_path.name)
+            return True
+        ensure_journal_entry(journal_path, entry_text)
+        record["journal_file"] = meeting_journal
+        atomic_write_state(state_path, state)
+        LOG.info("Reimported completed meeting %s into %s", meeting_id, journal_path.name)
+        return True
 
     if not record:
         entry_text = render_meeting_entry(pair)
@@ -503,6 +525,7 @@ def scan_once(
     state_dir: Path,
     dry_run: bool = False,
     pair_window_minutes: int = DEFAULT_PAIR_WINDOW_MINUTES,
+    reimport_completed: bool = False,
 ) -> int:
     if not export_dir.is_dir():
         raise FileNotFoundError(f"export folder does not exist: {export_dir}")
@@ -523,7 +546,7 @@ def scan_once(
     imported = 0
     for pair in pairs:
         try:
-            if commit_pair(pair, state, state_path, graph_dir, dry_run):
+            if commit_pair(pair, state, state_path, graph_dir, dry_run, reimport_completed):
                 imported += 1
         except (OSError, UnicodeError, ValueError, ImportErrorForMeeting) as error:
             LOG.exception("Failed meeting %s from %s: %s", pair.summary.meeting_id, pair.summary.path.name, error)
@@ -536,7 +559,10 @@ def scan_once(
 
 def run_with_lock(args: argparse.Namespace) -> int:
     if args.dry_run:
-        scan_once(args.export_dir, args.graph_dir, args.state_dir, True, args.pair_window_minutes)
+        scan_once(
+            args.export_dir, args.graph_dir, args.state_dir, True,
+            args.pair_window_minutes, args.reimport_completed,
+        )
         return 0
     args.state_dir.mkdir(parents=True, exist_ok=True)
     lock_path = args.state_dir / "importer.lock"
@@ -546,7 +572,10 @@ def run_with_lock(args: argparse.Namespace) -> int:
         except BlockingIOError:
             LOG.info("Another importer run is already active")
             return 0
-        scan_once(args.export_dir, args.graph_dir, args.state_dir, False, args.pair_window_minutes)
+        scan_once(
+            args.export_dir, args.graph_dir, args.state_dir, False,
+            args.pair_window_minutes, args.reimport_completed,
+        )
     return 0
 
 
@@ -557,6 +586,10 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR)
     parser.add_argument("--pair-window-minutes", type=int, default=DEFAULT_PAIR_WINDOW_MINUTES)
     parser.add_argument("--dry-run", action="store_true", help="show planned imports without writing state or graph files")
+    parser.add_argument(
+        "--reimport-completed", action="store_true",
+        help="re-add completed meetings when the graph was reset for testing",
+    )
     return parser
 
 
